@@ -13,6 +13,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.level.ServerLevel;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +48,10 @@ public final class MineBackup implements ModInitializer {
 
     public static MineBackupApi api() {
         return RUNTIME;
+    }
+
+    public static boolean defersRegionWrites(ServerLevel level) {
+        return RUNTIME.defersRegionWrites(level);
     }
 
     public static RestoreControlResult confirmPendingRestore() {

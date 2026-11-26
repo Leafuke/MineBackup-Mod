@@ -156,7 +156,8 @@
   "minebackup.interop.queued": "Your backup software has accepted this operation. No need to submit it again.",
   "minebackup.interop.backed_up": "World backup complete.",
   "minebackup.interop.restored": "World files restored.",
-  "minebackup.interop.backup_warning": "Backup saved. Check this operation in your backup software for warnings.",
+  "minebackup.interop.backup_warning": "Backup completed with warnings. Check this operation in your backup software.",
+  "minebackup.interop.no_changes_warning": "No new backup was created. Check this operation in your backup software for warnings.",
   "minebackup.interop.target_not_found": "Add this world to %s and check again.",
   "minebackup.interop.target_ambiguous": "More than one configuration may manage this world. Select a verified configuration.",
   "minebackup.interop.preferred_unavailable": "Your selected configuration is unavailable. Open the original backup software and try again.",
@@ -193,5 +194,6 @@
   "minebackup.message.restore.rejoin_error.world_changed": "You opened another world. Automatic rejoin was stopped.",
   "minebackup.interop.original_opened": "The original world has reopened.",
   "minebackup.interop.rolled_back": "The restore was rolled back. Check operation %s in the original software.",
+  "minebackup.interop.cancelled": "Operation %s was cancelled.",
   "minebackup.interop.failed": "Operation %s did not complete. Check the reason in the original backup software."
 }

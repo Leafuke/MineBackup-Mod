@@ -156,7 +156,8 @@
   "minebackup.interop.queued": "备份软件已接收请求，无需再次提交。",
   "minebackup.interop.backed_up": "世界已备份。",
   "minebackup.interop.restored": "世界文件已还原。",
-  "minebackup.interop.backup_warning": "备份已保存。请在备份软件中查看本次操作的提示。",
+  "minebackup.interop.backup_warning": "备份已完成，有警告。请在备份软件中查看本次操作。",
+  "minebackup.interop.no_changes_warning": "未创建新备份。请在备份软件中查看本次操作的警告。",
   "minebackup.interop.target_not_found": "请在 %s 中添加当前世界，再重新检测。",
   "minebackup.interop.target_ambiguous": "多个配置或尚未核实的程序可能管理当前世界。请在已核实的配置中选择。",
   "minebackup.interop.preferred_unavailable": "上次选定的配置暂不可用，请打开原备份软件再试。",
@@ -193,5 +194,6 @@
   "minebackup.message.restore.rejoin_error.world_changed": "你已进入其他世界，已停止自动重进。",
   "minebackup.interop.original_opened": "已重新进入还原前的世界。",
   "minebackup.interop.rolled_back": "本次还原未完成，已回滚。请在原软件查看操作 %s。",
+  "minebackup.interop.cancelled": "操作 %s 已取消。",
   "minebackup.interop.failed": "操作 %s 未能完成，请在原备份软件中查看原因。"
 }

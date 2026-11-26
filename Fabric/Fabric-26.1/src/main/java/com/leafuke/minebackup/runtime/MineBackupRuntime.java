@@ -36,6 +36,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -48,6 +49,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
@@ -93,8 +95,6 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         }
                     });
     private final InteropRequests knotLink = new InteropRequests(link);
-    private volatile UUID frozenStep;
-    private volatile long freezeUntil;
     private volatile Exit exit;
 
     private static final class Exit {
@@ -125,6 +125,8 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             () -> Config.get().restore().countdownSeconds(),
             countdownListener());
     private final AutoSaveController autoSave = new AutoSaveController();
+    private final HotSaveCoordinator<MinecraftServer> hotSave =
+            new HotSaveCoordinator<>(autoSave, coordinator, System::nanoTime);
 
     private final java.util.concurrent.ExecutorService sidecarWorker = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "minebackup-sidecar-start");
@@ -158,13 +160,15 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                 });
         ServerLifecycleEvents.SERVER_STOPPING.register(this::onServerStopping);
         ServerLifecycleEvents.SERVER_STOPPED.register(this::onServerStopped);
-        ServerTickEvents.END_SERVER_TICK.register(
-                current -> {
-                    if (frozenStep != null
-                            && (System.nanoTime() >= freezeUntil || !autoSave.continuous(current)))
-                        clearFreeze();
-                });
+        ServerTickEvents.END_SERVER_TICK.register(hotSave::tick);
+        ServerLifecycleEvents.BEFORE_SAVE.register((current, flush, force) -> {
+            if (force) hotSave.beforeForcedSave(current);
+        });
         ServerPlayConnectionEvents.JOIN.register(this::onPlayerJoin);
+    }
+
+    public boolean defersRegionWrites(ServerLevel level) {
+        return autoSave.defersRegionWrites(level);
     }
 
     public InteropRequests knotLink() {
@@ -269,11 +273,12 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private void onServerStopping(MinecraftServer stoppingServer) {
+        hotSave.stop(stoppingServer);
+        if (server != stoppingServer) return;
         operationsAvailable = false;
         automaticBackups.serverStopped();
         operations.serverStopping(exit != null && exit.original == stoppingServer);
         link.leave(exit != null && exit.original == stoppingServer);
-        clearFreeze();
 
         if (dedicatedServer) {
             close();
@@ -293,12 +298,6 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     private final java.util.LinkedHashSet<UUID> recoveryNotices = new java.util.LinkedHashSet<>();
 
     public synchronized boolean presented(UUID operation){ return Boolean.TRUE.equals(announced.get(operation)) || recoveryNotices.contains(operation); }
-
-    private void clearFreeze() {
-        UUID step = frozenStep;
-        if (step != null) autoSave.unfreeze(step);
-        frozenStep = null;
-    }
 
     private synchronized void onSnapshot(InteropSnapshot s, boolean visible) {
         var presentation =
@@ -332,29 +331,26 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         Component.translatable("minebackup.interop.queued"));
         } else if (s.result() != null) {
             announced.put(s.operation(), true);
-            boolean ok = s.result().get("outcome").getAsString().equals("succeeded");
-            if (!ok) {
-                String key=s.kind().equals("restore") && "rolledBack".equals(s.disk()) ?
-                        "minebackup.interop.rolled_back" : "minebackup.interop.failed";
-                feedback.optional(presentation,s.kind().equals("restore") ? MessageSlot.RESTORE_FAILED : MessageSlot.BACKUP_FAILED,
-                        Component.translatable(key,s.operation().toString().substring(0,8)));
-            } else feedback.optional(
-                        presentation,
-                        s.kind().equals("restore")
-                                ? MessageSlot.RESTORE_SUCCEEDED
-                                : MessageSlot.BACKUP_SUCCEEDED,
-                        Component.translatable(
-                                s.kind().equals("restore")
-                                        ? "minebackup.interop.restored"
-                                        : s.warnings()
-                                                ? "minebackup.interop.backup_warning"
-                                                : s.result().has("effect")
-                                                                && s.result()
-                                                                        .get("effect")
-                                                                        .getAsString()
-                                                                        .equals("unchanged")
-                                                        ? "minebackup.message.backup.no_changes"
-                                                        : "minebackup.interop.backed_up"));
+            boolean restore = s.kind().equals("restore");
+            String outcome = s.result().get("outcome").getAsString();
+            if (!outcome.equals("succeeded")) {
+                String key = restore && "rolledBack".equals(s.disk())
+                        ? "minebackup.interop.rolled_back"
+                        : outcome.equals("cancelled")
+                                ? "minebackup.interop.cancelled"
+                                : "minebackup.interop.failed";
+                feedback.optional(presentation, restore ? MessageSlot.RESTORE_FAILED : MessageSlot.BACKUP_FAILED,
+                        Component.translatable(key, s.operation().toString().substring(0, 8)));
+            } else {
+                boolean unchanged = s.result().has("effect")
+                        && s.result().get("effect").getAsString().equals("unchanged");
+                String key = restore ? "minebackup.interop.restored"
+                        : unchanged
+                                ? s.warnings() ? "minebackup.interop.no_changes_warning" : "minebackup.message.backup.no_changes"
+                                : s.warnings() ? "minebackup.interop.backup_warning" : "minebackup.interop.backed_up";
+                feedback.optional(presentation, restore ? MessageSlot.RESTORE_SUCCEEDED : MessageSlot.BACKUP_SUCCEEDED,
+                        Component.translatable(key));
+            }
         }
         MineBackup.LOGGER.debug(
                 "Interop operation {} revision {} state {}", s.operation(), s.rev(), s.state());
@@ -398,41 +394,23 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             answer.complete(Ack.of("abandoned"));
             return answer;
         }
-        current.executeIfPossible(
+        Runnable perform =
                 () -> {
                     try {
                         if (current != server
+                                || !operationsAvailable
                                 || !live.getAsBoolean()
                                 || System.nanoTime() >= deadline) {
                             answer.complete(Ack.of("abandoned"));
                             return;
                         }
                         switch (step.kind()) {
-                            case "saveAndFreeze" -> {
-                                if (frozenStep != null
-                                        || !LocalSaveCoordinator.save(current)
-                                        || !live.getAsBoolean() || System.nanoTime()>=deadline
-                                        || !autoSave.freeze(current, step.id())) {
-                                    answer.complete(Ack.of("failed"));
-                                    return;
-                                }
-                                frozenStep = step.id();
-                                freezeUntil =
-                                        System.nanoTime()
-                                                + java.time.Duration.ofSeconds(180).toNanos();
-                                answer.complete(Ack.of("frozen"));
-                            }
-                            case "thaw" -> {
-                                boolean continuous =
-                                        step.releases().equals(frozenStep)
-                                                && System.nanoTime() < freezeUntil
-                                                && autoSave.continuous(current);
-                                if (step.releases().equals(frozenStep)) clearFreeze();
-                                answer.complete(new Ack("thawed", continuous, null));
-                            }
+                            case "saveAndFreeze" -> hotSave.begin(current, step.id(), deadline,
+                                    () -> current == server && operationsAvailable && live.getAsBoolean(), answer);
+                            case "thaw" -> answer.complete(hotSave.thaw(current, step.releases()));
                             case "saveAndExit" -> {
                                 if (exit != null
-                                        || frozenStep != null
+                                        || hotSave.isActive(current)
                                         || !LocalSaveCoordinator.save(current)) {
                                     answer.complete(Ack.of("failed"));
                                     return;
@@ -484,7 +462,12 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                     } catch (RuntimeException error) {
                         answer.completeExceptionally(error);
                     }
-                });
+                };
+        try {
+            current.executeIfPossible(perform);
+        } catch (RejectedExecutionException stopping) {
+            answer.complete(Ack.of("abandoned"));
+        }
         return answer;
     }
 
@@ -635,12 +618,20 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     public void close() {
         ClientHooks.clear();
         operationsAvailable = false;
+        MinecraftServer current = server;
+        if (current != null) {
+            if (current.isSameThread()) {
+                hotSave.stop(current);
+            } else {
+                try {
+                    current.executeIfPossible(() -> hotSave.stop(current));
+                } catch (RejectedExecutionException stopping) {
+                    // SERVER_STOPPING owns cleanup if the server has stopped accepting tasks.
+                }
+            }
+        }
         automaticBackups.close();
         operations.close();
-        // close() can run from SERVER_STOPPING, after Minecraft has rejected
-        // all new server-thread tasks. Restoring the noSave flags is a local,
-        // synchronous cleanup and must never enqueue work during shutdown.
-        autoSave.unfreeze();
         link.close();
 
         sidecarWorker.shutdownNow();
