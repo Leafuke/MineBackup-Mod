@@ -48,6 +48,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         void onSubmitted(InternalRestoreHandle handle);
     }
 
+    private long restoreGeneration;
+
+    synchronized long restoreGeneration() { return restoreGeneration; }
+
     private final KnotLinkGateway knotLink;
     private final ScheduledExecutorService scheduler;
     private final BooleanSupplier serverAvailable;
@@ -439,6 +443,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             OperationPhase initial = seconds == 0
                     ? OperationPhase.SUBMITTING
                     : OperationPhase.COUNTING_DOWN;
+            restoreGeneration++;
             handle = new RestoreOperationHandle(UUID.randomUUID(), request, initial);
             handle.bindControls(
                     () -> remaining(handle),

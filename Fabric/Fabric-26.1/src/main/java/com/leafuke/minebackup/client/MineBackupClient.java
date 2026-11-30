@@ -2,6 +2,7 @@ package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.config.Config;
+import com.leafuke.minebackup.client.gui.ConfigEntry;
 import com.leafuke.minebackup.restore.RestoreSession;
 import com.leafuke.minebackup.update.UpdateChecker;
 
@@ -25,6 +26,7 @@ public final class MineBackupClient implements ClientModInitializer {
                         WorldOpenGate.opened(
                                 server.getWorldPath(
                                         net.minecraft.world.level.storage.LevelResource.ROOT)));
+        ConfigEntry.register();
         Config.Snapshot config = Config.load();
         ClientHooks.register(new ClientHooks.Handler() {
             @Override

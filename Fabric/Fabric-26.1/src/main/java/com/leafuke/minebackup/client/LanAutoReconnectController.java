@@ -15,10 +15,34 @@ public final class LanAutoReconnectController {
 
     private static ServerData lastLanServer;
     private static String lastLanAddress;
-    private static boolean reconnecting;
-    private static int waitTicks;
-    private static int elapsedTicks;
-    private static int attempts;
+    private static Session session;
+
+    static final class Session {
+        final Config.ClientReconnect settings;
+        int waitTicks;
+        int elapsedTicks;
+        int attempts;
+
+        Session(Config.ClientReconnect settings) {
+            this.settings = settings;
+            waitTicks = settings.initialDelayTicks();
+        }
+
+        boolean timedOutOnTick() {
+            return ++elapsedTicks >= settings.maxDurationTicks();
+        }
+
+        boolean readyOnDisconnectedScreen() {
+            if (waitTicks == 0) return true;
+            waitTicks--;
+            return false;
+        }
+
+        void attempted() {
+            attempts++;
+            waitTicks = settings.retryIntervalTicks();
+        }
+    }
 
     private LanAutoReconnectController() {
     }
@@ -38,8 +62,8 @@ public final class LanAutoReconnectController {
             clearAll();
             return;
         }
-        if (reconnecting) {
-            tickReconnect(client, config);
+        if (session != null) {
+            tickReconnect(client, session);
             return;
         }
         if (client.screen instanceof ConnectScreen) {
@@ -57,10 +81,7 @@ public final class LanAutoReconnectController {
             return;
         }
 
-        reconnecting = true;
-        waitTicks = config.initialDelayTicks();
-        elapsedTicks = 0;
-        attempts = 0;
+        session = new Session(config);
         MineBackup.LOGGER.info("Detected MineBackup LAN restore disconnect; auto reconnect started.");
     }
 
@@ -72,13 +93,12 @@ public final class LanAutoReconnectController {
         }
         lastLanServer = current;
         lastLanAddress = current.ip;
-        resetReconnectCounters();
+        session = null;
     }
 
-    private static void tickReconnect(Minecraft client, Config.ClientReconnect config) {
-        elapsedTicks++;
-        if (elapsedTicks >= config.maxDurationTicks()) {
-            int timedOutAfter = elapsedTicks;
+    private static void tickReconnect(Minecraft client, Session active) {
+        if (active.timedOutOnTick()) {
+            int timedOutAfter = active.elapsedTicks;
             clearAll();
             MineBackup.LOGGER.warn("LAN auto reconnect timed out after {} ticks.", timedOutAfter);
             return;
@@ -90,19 +110,15 @@ public final class LanAutoReconnectController {
             clearAll();
             return;
         }
-        if (waitTicks > 0) {
-            waitTicks--;
-            return;
-        }
-        if (!attemptReconnect(client)) {
+        if (!active.readyOnDisconnectedScreen()) return;
+        if (!attemptReconnect(client, active.attempts + 1)) {
             clearAll();
             return;
         }
-        attempts++;
-        waitTicks = config.retryIntervalTicks();
+        active.attempted();
     }
 
-    private static boolean attemptReconnect(Minecraft client) {
+    private static boolean attemptReconnect(Minecraft client, int attempt) {
         if (lastLanServer == null || lastLanAddress == null || !ServerAddress.isValidAddress(lastLanAddress)) {
             MineBackup.LOGGER.warn("LAN reconnect target is invalid.");
             return false;
@@ -111,7 +127,7 @@ public final class LanAutoReconnectController {
             ServerAddress address = ServerAddress.parseString(lastLanAddress);
             ServerData target = new ServerData(lastLanServer.name, lastLanAddress, ServerData.Type.LAN);
             target.copyFrom(lastLanServer);
-            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempts + 1, lastLanAddress);
+            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempt, lastLanAddress);
             ConnectScreen.startConnecting(client.screen, client, address, target, false, null);
             return true;
         } catch (RuntimeException exception) {
@@ -139,13 +155,6 @@ public final class LanAutoReconnectController {
     private static void clearAll() {
         lastLanServer = null;
         lastLanAddress = null;
-        resetReconnectCounters();
-    }
-
-    private static void resetReconnectCounters() {
-        reconnecting = false;
-        waitTicks = 0;
-        elapsedTicks = 0;
-        attempts = 0;
+        session = null;
     }
 }

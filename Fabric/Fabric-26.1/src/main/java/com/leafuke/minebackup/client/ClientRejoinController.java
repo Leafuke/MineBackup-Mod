@@ -27,7 +27,7 @@ public final class ClientRejoinController {
     private static java.util.function.BiConsumer<Boolean, String> completion = MineBackup::completeClientRestore;
     private static long clientGeneration;
 
-    private static boolean pendingLanReopen;
+    private static Config.HostReopen lanReopenSettings;
     private static int lanReopenWaitTicks;
     private static int lanReopenAttempts;
     private static int lanReopenPort = -1;
@@ -254,7 +254,7 @@ public final class ClientRejoinController {
             resetLanReopenState();
             return;
         }
-        pendingLanReopen = true;
+        lanReopenSettings = config;
         lanReopenPort = info.lanPort();
         lanReopenWaitTicks = LAN_REOPEN_INITIAL_DELAY_TICKS;
         lanReopenAttempts = 0;
@@ -262,7 +262,7 @@ public final class ClientRejoinController {
     }
 
     private static void tickLanReopen(Minecraft client) {
-        if (!pendingLanReopen || client.level == null) {
+        if (lanReopenSettings == null || client.level == null) {
             return;
         }
         IntegratedServer server = client.getSingleplayerServer();
@@ -296,7 +296,7 @@ public final class ClientRejoinController {
             return;
         }
 
-        Config.HostReopen config = Config.get().hostReopen();
+        Config.HostReopen config = lanReopenSettings;
         lanReopenAttempts++;
         if (lanReopenAttempts < config.retryCount()) {
             lanReopenWaitTicks = config.retryIntervalTicks();
@@ -341,7 +341,7 @@ public final class ClientRejoinController {
     }
 
     private static void resetLanReopenState() {
-        pendingLanReopen = false;
+        lanReopenSettings = null;
         lanReopenWaitTicks = 0;
         lanReopenAttempts = 0;
         lanReopenPort = -1;

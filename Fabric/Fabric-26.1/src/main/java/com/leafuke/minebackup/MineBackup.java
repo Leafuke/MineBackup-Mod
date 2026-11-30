@@ -7,6 +7,9 @@ import com.leafuke.minebackup.runtime.AutoBackupUpdateResult;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
 import com.leafuke.minebackup.runtime.InteropRequests;
 import com.leafuke.minebackup.runtime.MineBackupRuntime;
+import com.leafuke.minebackup.runtime.WorldAutomationEdit;
+import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
+import net.minecraft.server.level.ServerPlayer;
 import com.leafuke.minebackup.runtime.RestoreControlResult;
 
 import net.fabricmc.api.ModInitializer;
@@ -45,6 +48,10 @@ public final class MineBackup implements ModInitializer {
     }
 
     public static boolean presented(java.util.UUID operation){return RUNTIME.presented(operation);}
+
+    public static WorldAutomationEdit editAutomation(ServerPlayer player, WorldAutomationEdit base, Settings target) {
+        return RUNTIME.editAutomation(player, base, target);
+    }
 
     public static MineBackupApi api() {
         return RUNTIME;

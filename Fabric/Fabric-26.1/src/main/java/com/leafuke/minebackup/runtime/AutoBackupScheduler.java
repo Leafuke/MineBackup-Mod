@@ -36,6 +36,7 @@ final class AutoBackupScheduler implements AutoCloseable {
     private final Path gameDirectory;
     private final Runnable reminderNotifier;
 
+    private long editSession;
     private boolean serverActive;
     private boolean closed;
     private long generation;
@@ -77,6 +78,7 @@ final class AutoBackupScheduler implements AutoCloseable {
         if (closed) {
             return new StartupResult(WorldAutomationConfigStore.Migration.NONE, null);
         }
+        editSession++;
         generation++;
         cancelFutureLocked();
         try {
@@ -111,6 +113,34 @@ final class AutoBackupScheduler implements AutoCloseable {
         cancelFutureLocked();
         activeWorld = null;
         settings = WorldAutomationConfigStore.Settings.off();
+    }
+
+    synchronized WorldAutomationEdit edit(WorldAutomationEdit base, WorldAutomationConfigStore.Settings target,
+                                          long restoreGeneration) {
+        if (!serverActive || activeWorld == null || closed) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+        }
+        if (base != null) {
+            if (base.session() != editSession || !activeWorld.equals(base.world())
+                    || base.restoreGeneration() != restoreGeneration) {
+                return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+            }
+            if (!target.equals(settings)) {
+                if (!base.settings().equals(settings)) {
+                    return snapshotForEdit(WorldAutomationEdit.Status.CONFLICT, restoreGeneration);
+                }
+                AutomationUpdateResult result = target.active()
+                        ? start(Duration.ofMinutes(target.intervalMinutes()), apiMode(target.mode()))
+                        : stop();
+                if (!result.success()) return WorldAutomationEdit.failed(WorldAutomationEdit.Status.IO_FAILED);
+            }
+        }
+        return snapshotForEdit(WorldAutomationEdit.Status.OK, restoreGeneration);
+    }
+
+    private WorldAutomationEdit snapshotForEdit(WorldAutomationEdit.Status status, long restoreGeneration) {
+        return new WorldAutomationEdit(status, editSession, activeWorld, settings, restoreGeneration,
+                automationStateLocked().nextRun());
     }
 
     synchronized AutomationUpdateResult start(
@@ -356,6 +386,7 @@ final class AutoBackupScheduler implements AutoCloseable {
     synchronized void activateForTest(
             WorldIdentity world,
             WorldAutomationConfigStore.Settings newSettings) {
+        editSession++;
         activeWorld = world;
         settings = newSettings;
         serverActive = true;

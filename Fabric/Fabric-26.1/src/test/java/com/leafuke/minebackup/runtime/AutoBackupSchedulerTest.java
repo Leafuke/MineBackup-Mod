@@ -100,6 +100,47 @@ class AutoBackupSchedulerTest {
         assertFalse(executor.futures.get(1).cancelled);
     }
 
+    @Test
+    void editingUsesSessionAndSettingsWhileDeadlinesCanChange() {
+        RecordingScheduler executor = new RecordingScheduler();
+        var scheduler = scheduler(executor, new AtomicInteger());
+        var original = WorldAutomationConfigStore.Settings.remind(15);
+        var desired = WorldAutomationConfigStore.Settings.backup(20);
+        scheduler.activateForTest(world("A"), original);
+        var base = scheduler.edit(null, null, 0);
+        CompletableFuture<BackupResult> backup = new CompletableFuture<>();
+        scheduler.observeExternalBackup(handle(backup));
+        backup.complete(new BackupResult(BackupResult.Outcome.NO_CHANGES, Optional.empty(), Optional.empty()));
+        assertEquals(2, executor.tasks.size());
+        assertEquals(WorldAutomationEdit.Status.OK, scheduler.edit(base, original, 0).status());
+        assertEquals(2, executor.tasks.size());
+        assertEquals(WorldAutomationEdit.Status.OK, scheduler.edit(base, desired, 0).status());
+        assertEquals(WorldAutomationEdit.Status.OK, scheduler.edit(base, desired, 0).status());
+        assertEquals(3, executor.tasks.size());
+
+        scheduler.start(java.time.Duration.ofMinutes(40), CurrentWorldAutomationMode.REMIND);
+        assertEquals(WorldAutomationEdit.Status.CONFLICT, scheduler.edit(base, desired, 0).status());
+        assertEquals(40, scheduler.edit(null, null, 0).settings().intervalMinutes());
+    }
+
+    @Test
+    void sameNameRejoinAndRestoreInvalidateDraftEvenWithUnchangedPlan() {
+        var scheduler = scheduler(new RecordingScheduler(), new AtomicInteger());
+        var original = WorldAutomationConfigStore.Settings.off();
+        var desired = WorldAutomationConfigStore.Settings.remind(15);
+        var world = world("A");
+        scheduler.activateForTest(world, original);
+        var first = scheduler.edit(null, null, 0);
+        assertEquals(WorldAutomationEdit.Status.CONTEXT_CHANGED, scheduler.edit(first, desired, 1).status());
+        scheduler.serverStopped();
+        scheduler.activateForTest(world, original);
+        assertEquals(WorldAutomationEdit.Status.CONTEXT_CHANGED, scheduler.edit(first, desired, 0).status());
+        var second = scheduler.edit(null, null, 0);
+        scheduler.activateForTest(new WorldIdentity("relative:saves/B", "A", "key-B"), original);
+        assertEquals(WorldAutomationEdit.Status.CONTEXT_CHANGED, scheduler.edit(second, desired, 0).status());
+        assertFalse(java.nio.file.Files.exists(root.resolve("config/key-B.properties")));
+    }
+
     private AutoBackupScheduler scheduler(
             RecordingScheduler executor,
             AtomicInteger reminders) {

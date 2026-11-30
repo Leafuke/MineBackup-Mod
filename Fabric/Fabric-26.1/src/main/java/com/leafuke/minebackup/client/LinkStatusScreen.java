@@ -1,6 +1,7 @@
 package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
+import com.leafuke.minebackup.client.gui.MineBackupConfigScreen;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -39,7 +40,7 @@ public final class LinkStatusScreen extends Screen {
             addRenderableWidget(new MultiLineTextWidget(x,y,summary,font).setMaxWidth(w));y+=35;
         }
         for (var choice : status.choices()) {
-            if (y + 50 > height) break;
+            if (y + 74 > height) break;
             addRenderableWidget(
                     Button.builder(
                                     Component.literal(
@@ -51,6 +52,9 @@ public final class LinkStatusScreen extends Screen {
                             .build());
             y += 22;
         }
+        addRenderableWidget(Button.builder(Component.translatable("minebackup.config.title"),
+                        b -> minecraft.setScreen(new MineBackupConfigScreen(this)))
+                .bounds(x, height - 50, w, 20).build());
         addRenderableWidget(
                 Button.builder(
                                 Component.translatable("minebackup.interop.refresh"),

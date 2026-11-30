@@ -21,6 +21,8 @@ import com.leafuke.minebackup.client.RestoreUiMessages;
 import com.leafuke.minebackup.command.CommandCapability;
 import com.leafuke.minebackup.command.CommandPermissions;
 import com.leafuke.minebackup.config.Config;
+import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
+import com.leafuke.minebackup.api.v2.OperationType;
 import com.leafuke.minebackup.dedicated.DedicatedRestoreManager;
 import com.leafuke.minebackup.interop.*;
 import com.leafuke.minebackup.interop.InteropSnapshot.Ack;
@@ -144,6 +146,9 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     private final DedicatedRestoreManager dedicatedRestore =
             new DedicatedRestoreManager(Config.restartDirectory());
 
+    // Accessed under the operations lock, alongside locally admitted restores.
+    private final Set<UUID> observedRestores = new java.util.HashSet<>();
+    private long observedRestoreGeneration;
     private volatile MinecraftServer server;
     private final FeedbackRouter feedback = new FeedbackRouter(() -> server);
     private volatile boolean operationsAvailable;
@@ -205,6 +210,9 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private void onServerStarting(MinecraftServer startingServer) {
+        synchronized (operations) {
+            observedRestores.clear();
+        }
         server = startingServer;
         operationsAvailable = true;
         dedicatedServer = startingServer.isDedicatedServer();
@@ -306,6 +314,15 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         .filter(h -> h.requestId().equals(s.operation()))
                         .map(h -> operations.activePresentation())
                         .orElse(com.leafuke.minebackup.api.v2.OperationPresentation.defaults());
+        if (visible && s.kind().equals("restore")) {
+            synchronized (operations) {
+                if (s.state().equals("finished") && !s.recoveryPending()) {
+                    observedRestores.remove(s.operation());
+                } else if (observedRestores.add(s.operation())) {
+                    observedRestoreGeneration++;
+                }
+            }
+        }
         knotLink.observed(s);
         operations.observe(s);
         if (!visible || !Set.of("backup", "restore", "backupAll").contains(s.kind())) return;
@@ -746,6 +763,24 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return operations.pendingRestore()
                 .map(InternalRestoreHandle::cancel)
                 .orElse(RestoreControlResult.NOT_PENDING);
+    }
+
+    public WorldAutomationEdit editAutomation(ServerPlayer player, WorldAutomationEdit base, Settings target) {
+        MinecraftServer current = server;
+        if (current == null || !current.isSameThread() || dedicatedServer || !operationsAvailable
+                || player == null || current.getPlayerList().getPlayer(player.getUUID()) != player) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+        }
+        if (!CommandPermissions.canUse(player.createCommandSourceStack(), CommandCapability.AUTOMATION)) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.FORBIDDEN);
+        }
+        synchronized (operations) {
+            if (exit != null || !observedRestores.isEmpty()
+                    || operations.activeSnapshot().filter(op -> op.type() == OperationType.RESTORE).isPresent()) {
+                return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+            }
+            return automaticBackups.edit(base, target, operations.restoreGeneration() + observedRestoreGeneration);
+        }
     }
 
     public AutoBackupUpdateResult startAutomaticBackup(Duration interval) {
