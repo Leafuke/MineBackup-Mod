@@ -334,6 +334,13 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             boolean restore = s.kind().equals("restore");
             String outcome = s.result().get("outcome").getAsString();
             if (!outcome.equals("succeeded")) {
+                if (s.result().has("updatedFiles")) {
+                    var key = s.result().has("code") && s.result().get("code").getAsString().equals("game_release_unconfirmed")
+                            ? "minebackup.interop.copy_release_unknown" : "minebackup.interop.copy_incomplete";
+                    feedback.optional(presentation, MessageSlot.BACKUP_FAILED,
+                            Component.translatable(key, s.result().get("updatedFiles").getAsInt()));
+                    return;
+                }
                 String key = restore && "rolledBack".equals(s.disk())
                         ? "minebackup.interop.rolled_back"
                         : outcome.equals("cancelled")
@@ -344,7 +351,12 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             } else {
                 boolean unchanged = s.result().has("effect")
                         && s.result().get("effect").getAsString().equals("unchanged");
+                boolean copied = s.result().has("effect") && s.result().get("effect").getAsString().equals("copied")
+                        || s.result().has("counts") && s.result().getAsJsonObject("counts").has("updated")
+                        && s.result().getAsJsonObject("counts").get("updated").getAsInt() > 0;
                 String key = restore ? "minebackup.interop.restored"
+                        : s.result().has("verified") && s.result().get("verified").getAsBoolean() ? "minebackup.interop.copy_verified"
+                        : copied ? "minebackup.interop.copied"
                         : unchanged
                                 ? s.warnings() ? "minebackup.interop.no_changes_warning" : "minebackup.message.backup.no_changes"
                                 : s.warnings() ? "minebackup.interop.backup_warning" : "minebackup.interop.backed_up";

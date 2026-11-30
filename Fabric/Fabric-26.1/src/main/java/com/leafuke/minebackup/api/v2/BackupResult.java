@@ -18,6 +18,7 @@ public record BackupResult(
         NO_CHANGES,
         CANCELLED,
         REJECTED,
-        FAILED
+        FAILED,
+        COPIED
     }
 }

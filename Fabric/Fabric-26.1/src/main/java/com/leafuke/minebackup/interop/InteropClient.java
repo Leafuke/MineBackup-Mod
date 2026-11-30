@@ -402,6 +402,7 @@ public final class InteropClient implements AutoCloseable {
             if (!chosen.target().isEmpty()) {
                 var request = worldBody(origin);
                 request.addProperty("targetRef", chosen.target());
+                if (chosen.capabilities().contains("folderCopy")) request.addProperty("folderCopy", true);
                 var proof =
                         origin.environment().equals("dedicated")
                                 ? HandoffProof.find(
@@ -476,6 +477,7 @@ public final class InteropClient implements AutoCloseable {
                     try {
                         var request = worldBody(origin);
                         request.addProperty("targetRef", selected.target());
+                        if (selected.capabilities().contains("folderCopy")) request.addProperty("folderCopy", true);
                         request.addProperty("handoffId", proof.id().toString());
                         var reply =
                                 transport.call(

@@ -17,6 +17,23 @@ import java.util.concurrent.atomic.*;
 import java.util.function.*;
 
 class InteropClientTest {
+    @Test
+    void folderCopyReceiptHasNoVersionOrProtection() throws Exception {
+        var snapshot = object("operationId", UUID.randomUUID(), "kind", "backup", "targetRef", "config/source",
+                "rev", 2, "state", "finished");
+        var result = object("outcome", "succeeded", "effect", "copied");
+        snapshot.add("result", result);
+        assertEquals("copied", InteropSnapshot.parse(snapshot).result().get("effect").getAsString());
+        result.addProperty("backupRef", "wrong-version");
+        assertThrows(java.io.IOException.class, () -> InteropSnapshot.parse(snapshot));
+        result.remove("backupRef");
+        result.addProperty("effect", "created");
+        assertThrows(java.io.IOException.class, () -> InteropSnapshot.parse(snapshot));
+        result.addProperty("outcome", "failed");
+        result.addProperty("code", "copy_incomplete");
+        assertEquals("failed", InteropSnapshot.parse(snapshot).result().get("outcome").getAsString());
+    }
+
     @TempDir Path temp;
     final UUID domain = UUID.randomUUID(),
             instance = UUID.randomUUID(),

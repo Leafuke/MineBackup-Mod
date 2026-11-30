@@ -14,4 +14,6 @@ Hot backup saves the world and waits for queued POI and saved-data writes before
 
 A backup may continue after the observation channel disconnects. Keep the world closed if a restore result is unknown. Check the original operation in the selected software before attempting another restore or starting a server. A sidecar reporting that its script started does not establish that the server is accepting players.
 
+The host advertises `folderCopy` in hello. This client sends `folderCopy:true` when binding to a host that advertises it. A changed folder copy completes with `effect=copied` and no backup reference. Bulk results report the number of changed sources in `counts.updated`. The host reports partial installation as failed and preserves the installed count in `updatedFiles`. Protection and restore require a version-backed project.
+
 Wire fixtures are pinned to FolderRewind commit `877b31e103d60985b5e372781b41720b65582bee`, file `tests/Fixtures/MinecraftInteropV3/wire.json`, SHA-256 `0964d7491c11d6fe5c1405820a0a47d83013bc1574b62e0f3fc17cf2e215512d`. The target-local resource is used in offline tests. The seven other maintained targets continue on their current protocols.

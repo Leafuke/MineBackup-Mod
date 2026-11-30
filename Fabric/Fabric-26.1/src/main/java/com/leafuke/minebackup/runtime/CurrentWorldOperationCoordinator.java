@@ -142,9 +142,11 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             }
             finishBackup(
                     backup,
-                    effect.equals("unchanged")
-                            ? BackupResult.Outcome.NO_CHANGES
-                            : BackupResult.Outcome.CREATED,
+                    switch (effect) {
+                        case "unchanged" -> BackupResult.Outcome.NO_CHANGES;
+                        case "copied" -> BackupResult.Outcome.COPIED;
+                        default -> BackupResult.Outcome.CREATED;
+                    },
                     ref,
                     null);
         } else if (active instanceof RestoreOperationHandle restore) {

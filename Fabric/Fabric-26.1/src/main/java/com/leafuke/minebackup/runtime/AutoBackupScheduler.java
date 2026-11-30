@@ -304,6 +304,7 @@ final class AutoBackupScheduler implements AutoCloseable {
 
     private static boolean isEffectiveBackup(BackupResult result) {
         return result != null && (result.outcome() == BackupResult.Outcome.CREATED
+                || result.outcome() == BackupResult.Outcome.COPIED
                 || result.outcome() == BackupResult.Outcome.NO_CHANGES);
     }
 

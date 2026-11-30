@@ -59,11 +59,17 @@ public record InteropSnapshot(
             result = o.getAsJsonObject("result");
             if (result == null) throw new IOException("missing_result");
             String outcome = one(result, "outcome", "succeeded", "failed", "cancelled");
+            if (result.has("updatedFiles")) integer(result, "updatedFiles", 0, Integer.MAX_VALUE);
+            if (result.has("verified")) bool(result, "verified");
+            if (kind.equals("backupAll") && result.has("counts") && result.getAsJsonObject("counts").has("updated"))
+                integer(result.getAsJsonObject("counts"), "updated", 0, Integer.MAX_VALUE);
             if (outcome.equals("failed")) string(result, "code");
             if (outcome.equals("succeeded")) {
                 if (kind.equals("backup")) {
-                    String effect = one(result, "effect", "created", "unchanged", "reused");
-                    if (!effect.equals("unchanged")) string(result, "backupRef");
+                    String effect = one(result, "effect", "created", "unchanged", "reused", "copied");
+                    if (effect.equals("created") || effect.equals("reused")) string(result, "backupRef");
+                    if (effect.equals("copied") && (result.has("backupRef") || result.has("important")))
+                        throw new IOException("invalid_copy_receipt");
                 }
                 if (kind.equals("restore") || kind.equals("setImportance"))
                     string(result, "backupRef");
