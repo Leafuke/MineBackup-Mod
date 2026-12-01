@@ -4,6 +4,7 @@ import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.config.Config;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -11,7 +12,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 public final class LanAutoReconnectController {
-    private static final String RESTORE_KICK_KEY = "minebackup.message.restore.kick";
 
     private static ServerData lastLanServer;
     private static String lastLanAddress;
@@ -76,7 +76,7 @@ public final class LanAutoReconnectController {
         if (lastLanServer == null || lastLanAddress == null) {
             return;
         }
-        if (!containsTranslation(disconnectedScreen.getNarrationMessage(), RESTORE_KICK_KEY)) {
+        if (!hasRestoreKick(disconnectedScreen.getNarrationMessage())) {
             clearAll();
             return;
         }
@@ -101,6 +101,7 @@ public final class LanAutoReconnectController {
             int timedOutAfter = active.elapsedTicks;
             clearAll();
             MineBackup.LOGGER.warn("LAN auto reconnect timed out after {} ticks.", timedOutAfter);
+            reconnectNotice(client, "minebackup.message.lan.reconnect.timeout");
             return;
         }
         if (client.screen instanceof ConnectScreen) {
@@ -113,6 +114,7 @@ public final class LanAutoReconnectController {
         if (!active.readyOnDisconnectedScreen()) return;
         if (!attemptReconnect(client, active.attempts + 1)) {
             clearAll();
+            reconnectNotice(client, "minebackup.message.lan.reconnect.failed");
             return;
         }
         active.attempted();
@@ -136,16 +138,22 @@ public final class LanAutoReconnectController {
         }
     }
 
-    private static boolean containsTranslation(Component component, String key) {
+    private static void reconnectNotice(Minecraft client, String key) {
+        if (client.screen instanceof DisconnectedScreen previous)
+            client.setScreen(new AlertScreen(() -> client.setScreen(previous),
+                    Component.translatable("minebackup.message.lan.reconnect.title"), Component.translatable(key)));
+    }
+
+    private static boolean hasRestoreKick(Component component) {
         if (component == null) {
             return false;
         }
         if (component.getContents() instanceof TranslatableContents translatable
-                && key.equals(translatable.getKey())) {
+                && ("minebackup.message.restore.kick".equals(translatable.getKey()) || "minebackup.message.restore.kick_custom".equals(translatable.getKey()))) {
             return true;
         }
         for (Component sibling : component.getSiblings()) {
-            if (containsTranslation(sibling, key)) {
+            if (hasRestoreKick(sibling)) {
                 return true;
             }
         }

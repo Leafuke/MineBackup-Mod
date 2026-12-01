@@ -223,9 +223,6 @@ public final class Command {
     private static int executeBackupCurrent(CommandSourceStack source, String comment) {
         OperationHandle<BackupResult> handle = MineBackup.api().backupCurrent(
                 BackupRequest.create(callerId(source), comment));
-        source.sendSuccess(
-                () -> Component.translatable("minebackup.message.command.sent", "BACKUP"),
-                false);
         observeBackup(source, handle);
         return handle.phase() == OperationPhase.REJECTED ? 0 : 1;
     }
@@ -252,7 +249,7 @@ public final class Command {
         if (comment != null && !comment.isBlank()) {
             request.field("comment", comment);
         }
-        return execute(source, request, response -> sendSuccessMessage(source, response));
+        return executeTarget(source, request);
     }
 
     private static int executeRestoreTarget(
@@ -286,7 +283,7 @@ public final class Command {
                 .field("config_id", configId)
                 .field("folder", folder)
                 .field("file", file);
-        return execute(source, request, response -> sendSuccessMessage(source, response));
+        return executeTarget(source, request);
     }
 
     private static int executeListConfigs(CommandSourceStack source) {
@@ -315,17 +312,10 @@ public final class Command {
                 .field("config_id", configId);
         return execute(source, request, response -> {
             MutableComponent result = Component.translatable("minebackup.message.list_folders.title", configId);
-            List<String> folders = CommandSuggestions.splitList(response.data());
-            if (folders.isEmpty()) {
-                result.append(Component.translatable("minebackup.message.list.empty"));
-            } else {
-                for (int index = 0; index < folders.size(); index++) {
-                    result.append(Component.translatable(
-                            "minebackup.message.list_folders.entry",
-                            index,
-                            folders.get(index)));
-                }
-            }
+            var rows = CommandSuggestions.rows(response.data());
+            if (rows.isEmpty()) result.append(Component.translatable("minebackup.message.list.empty"));
+            for (var row : rows) result.append(Component.translatable("minebackup.message.list_folders.entry",
+                    row.get("targetRef").getAsString(), row.get("label").getAsString()));
             source.sendSuccess(() -> result, false);
         });
     }
@@ -339,14 +329,10 @@ public final class Command {
                     "minebackup.message.list_backups.title",
                     configId,
                     folder);
-            List<String> backups = CommandSuggestions.splitList(response.data());
-            if (backups.isEmpty()) {
-                result.append(Component.translatable("minebackup.message.list.empty"));
-            } else {
-                for (String backup : backups) {
-                    result.append(Component.translatable("minebackup.message.list_backups.entry", backup));
-                }
-            }
+            var rows = CommandSuggestions.rows(response.data());
+            if (rows.isEmpty()) result.append(Component.translatable("minebackup.message.list.empty"));
+            for (var row : rows) result.append(Component.translatable("minebackup.message.list_backups.entry",
+                    row.get("label").getAsString(), row.get("backupRef").getAsString()));
             source.sendSuccess(() -> result, false);
         });
     }
@@ -423,20 +409,11 @@ public final class Command {
 
     private static MutableComponent currentBackupLabel(CurrentBackupListModel.Row row) {
         MutableComponent label;
-        if (row.timestamp().isEmpty()) {
-            label = Component.translatable(
-                    "minebackup.message.list_current_backups.legacy",
-                    row.fileName());
-        } else if (row.comment().isPresent()) {
-            label = Component.translatable(
-                    "minebackup.message.list_current_backups.entry",
-                    row.timestamp().get(),
-                    row.comment().get());
-        } else {
-            label = Component.translatable(
-                    "minebackup.message.list_current_backups.entry_no_comment",
-                    row.timestamp().get());
-        }
+        Component name = row.comment().<Component>map(Component::literal)
+                .orElseGet(() -> Component.translatable("minebackup.message.backup_ref", row.fileName()));
+        if (row.timestamp().isPresent())
+            label = Component.translatable("minebackup.message.list_current_backups.entry", row.timestamp().get(), name);
+        else label = name.copy();
         return label.withStyle(style -> style.withHoverEvent(new HoverEvent.ShowText(
                 Component.translatable(
                         "minebackup.message.list_current_backups.file_hover",
@@ -451,7 +428,7 @@ public final class Command {
                         .withClickEvent(new ClickEvent.RunCommand(row.restoreCommand()))
                         .withHoverEvent(new HoverEvent.ShowText(Component.translatable(
                                 "minebackup.message.list_current_backups.restore_hover",
-                                row.fileName()))));
+                                row.comment().orElse(row.fileName())))));
     }
 
     private static MutableComponent pageLink(String translationKey, int targetPage, boolean enabled) {
@@ -524,8 +501,8 @@ public final class Command {
             source.sendFailure(Component.translatable("minebackup.message.auto.status.no_world"));
             return 0;
         }
-        String world = state.worldName().orElseGet(() ->
-                Component.translatable("minebackup.message.unknown_world").getString());
+        Component world = state.worldName().<Component>map(Component::literal).orElseGet(() ->
+                Component.translatable("minebackup.message.unknown_world"));
         if (state.mode() == CurrentWorldAutomationMode.OFF) {
             source.sendSuccess(
                     () -> Component.translatable("minebackup.message.auto.status.disabled", world),
@@ -536,10 +513,10 @@ public final class Command {
                 ? "minebackup.message.auto.mode.backup"
                 : "minebackup.message.auto.mode.remind";
         long minutes = state.interval().orElseThrow().toMinutes();
-        String nextRun = state.nextRun()
-                .map(AUTOMATION_TIME_FORMAT::format)
+        Component nextRun = state.nextRun()
+                .<Component>map(time -> Component.literal(AUTOMATION_TIME_FORMAT.format(time)))
                 .orElseGet(() -> Component.translatable(
-                        "minebackup.message.auto.status.next_pending").getString());
+                        "minebackup.message.auto.status.next_pending"));
         source.sendSuccess(
                 () -> Component.translatable(
                         "minebackup.message.auto.status.enabled",
@@ -608,9 +585,6 @@ public final class Command {
             CommandSourceStack source,
             KnotLinkRequest request,
             Consumer<KnotLinkResponse> onSuccess) {
-        source.sendSuccess(
-                () -> Component.translatable("minebackup.message.command.sent", request.commandName()),
-                false);
         MineBackup.knotLink()
                 .query(request)
                 .whenComplete(
@@ -649,9 +623,15 @@ public final class Command {
         return 1;
     }
 
-    private static void sendSuccessMessage(CommandSourceStack source,KnotLinkResponse response) {
-        if("result_unknown".equals(response.displayMessage()))
-            source.sendSuccess(()->Component.translatable("minebackup.interop.result_unknown",""),false);
+    private static int executeTarget(CommandSourceStack source, KnotLinkRequest request) {
+        var fields = request.parameters();
+        var id = java.util.UUID.fromString((String) fields.get("request_id"));
+        MineBackup.trackTarget(id, source, (String) fields.get("folder"), (String) fields.getOrDefault("file", ""));
+        return execute(source, request, response -> {
+            if ("result_unknown".equals(response.displayMessage()) && !MineBackup.presented(id))
+                source.sendSuccess(() -> Component.translatable("minebackup.interop.result_unknown",
+                        id.toString().substring(0, 8)), false);
+        });
     }
 
     private static int linkStatus(CommandSourceStack source, String choice) {
@@ -669,24 +649,18 @@ public final class Command {
                                             else {
                                                 source.sendSuccess(
                                                         () ->
-                                                                Component.translatable(
-                                                                        "minebackup.interop."
-                                                                                + status.code(),
-                                                                        status.detail()),
+                                                                FailureMessages.status(status.code(), status.detail()),
                                                         false);
                                                 if(link.latest()!=null)source.sendSuccess(()->FailureMessages.observation(link.latest()),false);
-                                            if (status.choices().size() > 1)
-                                                    for (var c : status.choices())
-                                                        source.sendSuccess(
-                                                                () ->
-                                                                        Component.literal(
-                                                                                c.endpoint()
-                                                                                                .display()
-                                                                                        + " · "
-                                                                                        + c.label()
-                                                                                        + "   /mb status select "
-                                                                                        + c.key()),
-                                                                false);
+                                                if (status.choices().size() > 1 && CommandPermissions.canUse(source, CommandCapability.TARGET_RESTORE)) {
+                                                    for (var candidate : status.choices()) {
+                                                        var command = "/mb status select " + candidate.key();
+                                                        source.sendSuccess(() -> Component.translatable("minebackup.interop.select_choice",
+                                                                candidate.endpoint().display(), candidate.label()).withStyle(style -> style
+                                                                .withClickEvent(new ClickEvent.SuggestCommand(command))
+                                                                .withHoverEvent(new HoverEvent.ShowText(Component.literal(command)))), false);
+                                                    }
+                                                }
                                             }
                                         }));
         return 1;

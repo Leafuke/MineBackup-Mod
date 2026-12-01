@@ -38,7 +38,7 @@ class IsolatedHostInteropTest {
                             public void close(){s.stop();}
                         };
                     }, new InteropClient.Listener(){
-                        public void snapshot(InteropSnapshot snap,boolean visible) {
+                        public void snapshot(InteropSnapshot snap, InteropClient.Binding origin) {
                             if(snap.result()!=null)completed.computeIfAbsent(snap.operation(),id->new CompletableFuture<>()).complete(snap);
                         }
                         public void unconfirmed(UUID id,boolean restore) {

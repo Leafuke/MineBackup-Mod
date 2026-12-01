@@ -7,6 +7,8 @@ import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationState;
 import com.leafuke.minebackup.api.v2.OperationFailure;
 import com.leafuke.minebackup.api.v2.OperationHandle;
+import java.util.function.Function;
+import com.leafuke.minebackup.api.v2.OperationHandle;
 import com.leafuke.minebackup.config.Config;
 import com.leafuke.minebackup.config.WorldAutomationConfigStore;
 import com.leafuke.minebackup.config.WorldIdentity;
@@ -29,7 +31,7 @@ final class AutoBackupScheduler implements AutoCloseable {
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("minebackup");
     private static final String CALLER_ID = "minebackup:auto";
 
-    private final CurrentWorldOperationCoordinator operations;
+    private final Function<BackupRequest, OperationHandle<BackupResult>> submit;
     private final ScheduledExecutorService scheduler;
     private final Clock clock;
     private final WorldAutomationConfigStore configStore;
@@ -47,11 +49,11 @@ final class AutoBackupScheduler implements AutoCloseable {
             WorldAutomationConfigStore.Settings.off();
 
     AutoBackupScheduler(
-            CurrentWorldOperationCoordinator operations,
+            Function<BackupRequest, OperationHandle<BackupResult>> submit,
             ScheduledExecutorService scheduler,
             Runnable reminderNotifier) {
         this(
-                operations,
+                submit,
                 scheduler,
                 Clock.systemUTC(),
                 new WorldAutomationConfigStore(Config.worldAutomationDirectory()),
@@ -66,7 +68,13 @@ final class AutoBackupScheduler implements AutoCloseable {
             WorldAutomationConfigStore configStore,
             Path gameDirectory,
             Runnable reminderNotifier) {
-        this.operations = operations;
+        this(request -> operations.backupCurrent(request), scheduler, clock, configStore, gameDirectory, reminderNotifier);
+    }
+
+    private AutoBackupScheduler(Function<BackupRequest, OperationHandle<BackupResult>> submit,
+            ScheduledExecutorService scheduler, Clock clock, WorldAutomationConfigStore configStore,
+            Path gameDirectory, Runnable reminderNotifier) {
+        this.submit = submit;
         this.scheduler = scheduler;
         this.clock = clock;
         this.configStore = configStore;
@@ -260,7 +268,7 @@ final class AutoBackupScheduler implements AutoCloseable {
             return;
         }
 
-        operations.backupCurrent(BackupRequest.create(CALLER_ID))
+        submit.apply(BackupRequest.create(CALLER_ID))
                 .completion()
                 .whenComplete((result, error) -> {
                     if (error != null) {

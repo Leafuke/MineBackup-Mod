@@ -2,6 +2,7 @@ package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.client.gui.MineBackupConfigScreen;
+import com.leafuke.minebackup.command.FailureMessages;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
@@ -24,19 +25,14 @@ public final class LinkStatusScreen extends Screen {
     protected void init() {
         var link = MineBackup.knotLink().client();
         var status = link.status();
-        String key = "minebackup.interop." + (reason == null ? status.code() : reason);
-        Component message =
-                Component.translatableWithFallback(
-                        key,
-                        Component.translatable("minebackup.interop.unverified").getString(),
-                        status.detail());
+        Component message = FailureMessages.status(reason == null ? status.code() : reason, status.detail());
         int w = Math.min(320, width - 24), x = (width - w) / 2;
         addRenderableWidget(new MultiLineTextWidget(x, 24, message, font).setMaxWidth(w));
         routeStatus=status;
         observed=link.latest();
         int y=72;
         if(link.latest()!=null){
-            var summary=com.leafuke.minebackup.command.FailureMessages.observation(link.latest());
+            var summary=FailureMessages.observation(link.latest());
             addRenderableWidget(new MultiLineTextWidget(x,y,summary,font).setMaxWidth(w));y+=35;
         }
         for (var choice : status.choices()) {

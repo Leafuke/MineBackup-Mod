@@ -47,6 +47,10 @@ public final class MineBackup implements ModInitializer {
         return RUNTIME.knotLink();
     }
 
+    public static void trackTarget(java.util.UUID id, net.minecraft.commands.CommandSourceStack source, String target, String backup) {
+        RUNTIME.trackTarget(id, source, target, backup);
+    }
+
     public static boolean presented(java.util.UUID operation){return RUNTIME.presented(operation);}
 
     public static WorldAutomationEdit editAutomation(ServerPlayer player, WorldAutomationEdit base, Settings target) {
@@ -85,10 +89,6 @@ public final class MineBackup implements ModInitializer {
 
     public static AutomationUpdateResult stopCurrentWorldAutomation() {
         return RUNTIME.stopCurrentWorldAutomation();
-    }
-
-    public static void completeClientRestore(boolean success, String reason) {
-        RUNTIME.completeClientRestore(success, reason);
     }
 
     public static void shutdownClient() {

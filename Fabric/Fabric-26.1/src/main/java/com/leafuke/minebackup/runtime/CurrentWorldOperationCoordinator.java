@@ -130,11 +130,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                             ? value.result().get("backupRef").getAsString()
                             : null;
             if (backup.protectedBackup) {
-                backup.protectionConfirmed =
-                        value.result().has("important")
-                                && value.result().get("important").getAsBoolean()
-                                && ref != null
-                                && (effect.equals("created") || effect.equals("reused"));
+                backup.protectionConfirmed = confirmsProtection(value);
                 if (!backup.protectionConfirmed) {
                     failBackup(
                             backup,
@@ -176,6 +172,19 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                         new OperationFailure(OperationFailure.Code.REJOIN_FAILED, "rejoin_failed"));
             else finishRestore(restore, RestoreResult.Outcome.RESTORED, null);
         }
+    }
+
+    private static boolean confirmsProtection(com.leafuke.minebackup.interop.InteropSnapshot value) {
+        var result = value.result();
+        String effect = result.get("effect").getAsString();
+        return result.has("important") && result.get("important").getAsBoolean()
+                && result.has("backupRef") && (effect.equals("created") || effect.equals("reused"));
+    }
+
+    synchronized boolean invalidProtectionReceipt(com.leafuke.minebackup.interop.InteropSnapshot value) {
+        return active instanceof BackupOperationHandle backup && backup.protectedBackup
+                && backup.id().equals(value.operation()) && value.result() != null
+                && value.result().get("outcome").getAsString().equals("succeeded") && !confirmsProtection(value);
     }
 
     synchronized void unconfirmed(UUID id) {
@@ -572,7 +581,9 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                                                                                     .getAsString()))
                                                             : Optional.empty(),
                                                     java.util.OptionalLong.empty(),
-                                                    Optional.of(row.get("label").getAsString())));
+                                                    row.has("label") && row.get("label").isJsonPrimitive()
+                                                            ? Optional.of(row.get("label").getAsString())
+                                                            : Optional.empty()));
                                 }
                                 return BackupCatalogResult.success(entries);
                             });
@@ -673,6 +684,12 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         if (restore != null) {
             finishRestore(restore, RestoreResult.Outcome.RESTART_HANDOFF_ACCEPTED, null);
         }
+    }
+
+    synchronized String requestedBackup(UUID id) {
+        if (active instanceof RestoreOperationHandle restore && restore.id().equals(id))
+            return restore.pinnedRef != null ? restore.pinnedRef : restore.request().backupId().map(BackupId::value).orElse("");
+        return "";
     }
 
     synchronized OperationPresentation activePresentation() {

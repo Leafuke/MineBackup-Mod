@@ -96,8 +96,7 @@ class AutomationWelcomeMessageTest {
         Component message = AutomationWelcomeMessage.build(
                 pending, JoinStatusNotificationMode.ENABLED_ONLY, false).orElseThrow();
         Object[] arguments = assertInstanceOf(TranslatableContents.class, message.getContents()).getArgs();
-        assertEquals(Component.translatable("minebackup.message.auto.status.next_pending").getString(),
-                arguments[2]);
+        assertEquals("minebackup.message.auto.status.next_pending", key(assertInstanceOf(Component.class, arguments[2])));
     }
 
     private static void assertButton(Component button, String name, ClickEvent expectedAction) {

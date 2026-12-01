@@ -35,11 +35,13 @@ final class HotSaveCoordinator<W> {
         final long actionDeadline;
         final BooleanSupplier live;
         final CompletableFuture<Ack> answer;
+        final java.util.function.Consumer<Boolean> released;
         Phase phase = Phase.SAVING;
         long freezeDeadline;
         ScheduledFuture<?> timeout;
 
-        Step(W world, UUID id, long actionDeadline, BooleanSupplier live, CompletableFuture<Ack> answer) {
+        Step(W world, UUID id, long actionDeadline, BooleanSupplier live, CompletableFuture<Ack> answer, java.util.function.Consumer<Boolean> released) {
+            this.released = released;
             this.world = world;
             this.id = id;
             this.actionDeadline = actionDeadline;
@@ -59,7 +61,8 @@ final class HotSaveCoordinator<W> {
         this.nanoTime = nanoTime;
     }
 
-    void begin(W world, UUID id, long actionDeadline, BooleanSupplier live, CompletableFuture<Ack> answer) {
+    void begin(W world, UUID id, long actionDeadline, BooleanSupplier live, CompletableFuture<Ack> answer,
+            java.util.function.Consumer<Boolean> released) {
         if (!live.getAsBoolean() || actionDeadline - nanoTime.getAsLong() <= 0) {
             answer.complete(Ack.of("abandoned"));
             return;
@@ -71,7 +74,7 @@ final class HotSaveCoordinator<W> {
 
         // Vanilla may service the chunk executor while waiting for save-ready chunks.
         // Reserve this step before entering that wait.
-        var step = new Step<>(world, id, actionDeadline, live, answer);
+        var step = new Step<>(world, id, actionDeadline, live, answer, released);
         current = step;
         try {
             boolean saved = worldSave.save(world);
@@ -104,7 +107,7 @@ final class HotSaveCoordinator<W> {
         boolean continuous = false;
         if (step != null && step.world == world && step.id.equals(releasedStep)) {
             continuous = step.phase == Phase.FROZEN && remaining(step) > 0 && worldSave.continuous(world);
-            release(step, "abandoned");
+            release(step, "abandoned", continuous);
         }
         return new Ack("thawed", continuous, null);
     }
@@ -180,9 +183,14 @@ final class HotSaveCoordinator<W> {
     }
 
     private void release(Step<W> step, String pendingOutcome) {
+        release(step, pendingOutcome, false);
+    }
+
+    private void release(Step<W> step, String pendingOutcome, boolean normal) {
         if (step.timeout != null) step.timeout.cancel(false);
         if (step.phase != Phase.SAVING) worldSave.unfreeze(step.id);
         current = null;
         step.answer.complete(Ack.of(pendingOutcome));
+        if (step.phase != Phase.SAVING) step.released.accept(normal);
     }
 }

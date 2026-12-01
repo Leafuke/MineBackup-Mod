@@ -24,7 +24,10 @@ public final class InteropClient implements AutoCloseable {
             String target,
             String scope,
             String label,
-            Set<String> capabilities) {
+            Set<String> capabilities, String appVersion) {
+        public Choice(Endpoint endpoint, String target, String scope, String label, Set<String> capabilities) {
+            this(endpoint, target, scope, label, capabilities, "");
+        }
         public String key() {
             return endpoint.choice() + "/" + target;
         }
@@ -47,9 +50,11 @@ public final class InteropClient implements AutoCloseable {
     public record Status(String code, String detail, List<Choice> choices) {}
 
     public interface Listener {
-        void snapshot(InteropSnapshot value, boolean visible);
+        void snapshot(InteropSnapshot value, Binding visibleBinding);
 
         void unconfirmed(UUID id, boolean restore);
+
+        default void receiptMissing(UUID id, Binding origin, String kind, String target) {}
 
         default void actionAcknowledged(UUID operation, String kind) {}
 
@@ -191,6 +196,8 @@ public final class InteropClient implements AutoCloseable {
         return status;
     }
 
+    public boolean isCurrentWorld(World origin) { return origin == world; }
+
     public Binding binding() {
         return binding;
     }
@@ -202,6 +209,7 @@ public final class InteropClient implements AutoCloseable {
 
     public synchronized void enter(Path path, boolean dedicated) {
         leave(false);
+        latest = null;
         world =
                 new World(
                         UUID.randomUUID(),
@@ -311,6 +319,8 @@ public final class InteropClient implements AutoCloseable {
                     detail = endpoint.display();
                     continue;
                 }
+                String version = hello.has("appVersion") && hello.get("appVersion").isJsonPrimitive()
+                        ? hello.get("appVersion").getAsString().strip() : "";
                 var matches = transport.call(endpoint.instance(), "match", worldBody(origin), 5000);
                 var caps = new HashSet<String>();
                 for (var c : hello.getAsJsonArray("capabilities")) caps.add(c.getAsString());
@@ -322,11 +332,11 @@ public final class InteropClient implements AutoCloseable {
                                     string(t, "targetRef"),
                                     string(t, "scope"),
                                     string(t, "label"),
-                                    Set.copyOf(caps)));
+                                    Set.copyOf(caps), version));
                 }
                 if (matches.getAsJsonArray("targets").isEmpty())
                     candidates.add(
-                            new Choice(endpoint, "", "none", endpoint.label(), Set.copyOf(caps)));
+                            new Choice(endpoint, "", "none", endpoint.label(), Set.copyOf(caps), version));
                 if (problem.equals("offline")) {
                     problem = "target_not_found";
                     detail = endpoint.display();
@@ -653,6 +663,48 @@ public final class InteropClient implements AutoCloseable {
                 });
     }
 
+    private record CatalogName(UUID instance, String target, String ref) {}
+    private final Map<CatalogName, String> names = Collections.synchronizedMap(new LinkedHashMap<>() {
+        @Override protected boolean removeEldestEntry(Map.Entry<CatalogName, String> entry) {
+            return size() > 512;
+        }
+    });
+
+    private String rememberName(Binding origin, String target, JsonObject row) {
+        if (!row.has("backupRef") || !row.has("label") || !row.get("label").isJsonPrimitive()) return "";
+        String label = row.get("label").getAsString();
+        if (!label.isBlank()) names.put(new CatalogName(origin.endpoint().instance(), target,
+                row.get("backupRef").getAsString()), label);
+        return label;
+    }
+
+    /** Display-only lookup. Never substitute the latest entry for the requested version. */
+    public CompletableFuture<String> backupName(Binding origin, String target, String ref) {
+        String cached = names.get(new CatalogName(origin.endpoint().instance(), target, ref));
+        if (cached != null) return CompletableFuture.completedFuture(cached);
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(900);
+        return async(queries, () -> {
+            var request = object("view", "backups", "targetRef", target);
+            var cursors = new HashSet<String>();
+            while (binding == origin && cursors.size() < 8) {
+                long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remaining <= 0) break;
+                var page = transport.call(origin.endpoint().instance(), "catalog", request, (int) remaining);
+                if (binding != origin) break;
+                for (var item : page.getAsJsonArray("items")) {
+                    var row = item.getAsJsonObject();
+                    String label = rememberName(origin, target, row);
+                    if (ref.equals(string(row, "backupRef"))) return label;
+                }
+                if (!page.has("nextCursor")) break;
+                String cursor = string(page, "nextCursor");
+                if (!cursors.add(cursor)) break;
+                request.addProperty("cursor", cursor);
+            }
+            return "";
+        }).completeOnTimeout("", 1, TimeUnit.SECONDS).exceptionally(error -> "");
+    }
+
     public CompletableFuture<JsonArray> catalog(String view, JsonObject filters) {
         Binding b = binding;
         return async(
@@ -679,6 +731,9 @@ public final class InteropClient implements AutoCloseable {
                         if (!cursors.add(cursor)) throw new IOException("invalid_cursor");
                         req.addProperty("cursor", cursor);
                     } while (true);
+                    if ((view.equals("backups") || view.equals("latest")) && filters.has("targetRef")) {
+                        for (var item : items) rememberName(b, string(filters, "targetRef"), item.getAsJsonObject());
+                    }
                     return items;
                 });
     }
@@ -755,6 +810,7 @@ public final class InteropClient implements AutoCloseable {
                     } catch (Exception error) {
                         if (watches.containsKey(id)) {
                             w.next = 0;
+                            if (binding == b) listener.receiptMissing(id, b, kind, targetRef);
                             return object("observation", "unconfirmed");
                         }
                         throw error;
@@ -928,6 +984,14 @@ public final class InteropClient implements AutoCloseable {
                 2000);
     }
 
+    private boolean showDiagnostics(Watch watch) {
+        var active = world;
+        var current = binding;
+        return active == null || current != null && active == current.world()
+                && active.session().equals(watch.session) && current.endpoint().equals(watch.endpoint)
+                && ("backupAll".equals(watch.kind) || current.choice().target().equals(watch.target));
+    }
+
     private void poll(Watch w, boolean wake) {
         if (!w.busy.compareAndSet(false, true)) {
             if (wake) w.next = 0;
@@ -957,7 +1021,7 @@ public final class InteropClient implements AutoCloseable {
                                         w.detached = true;
                                         listener.unconfirmed(w.id, "restore".equals(w.kind));
                                     }
-                                    setStatus(
+                                    if (showDiagnostics(w)) setStatus(
                                             "result_unknown",
                                             w.id.toString().substring(0, 8),
                                             status.choices());
@@ -1006,10 +1070,14 @@ public final class InteropClient implements AutoCloseable {
         w.lastSeen = System.nanoTime();
         w.detached = false;
         if (fresh) {
-            latest = new Observation(w.endpoint.display(), value);
-            listener.snapshot(value, world != null && world.session().equals(w.session));
+            Binding origin = binding;
+            boolean visible = origin != null && origin.world() == world
+                    && origin.world().session().equals(w.session) && origin.endpoint().equals(w.endpoint);
+            if (showDiagnostics(w))
+                latest = new Observation(w.endpoint.display(), value);
+            listener.snapshot(value, visible ? origin : null);
         }
-        if (value.state().equals("unresolved"))
+        if (value.state().equals("unresolved") && showDiagnostics(w))
             setStatus(
                     value.recoveryPending() ? "recovery_required" : "result_unknown",
                     w.id.toString().substring(0, 8),

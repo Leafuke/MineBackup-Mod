@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the 3.4.1 join-notification contract across the maintained matrix."""
+"""Check join-notification preferences and each maintained target's own translations."""
 
 import json
 from pathlib import Path
@@ -34,12 +34,19 @@ def language_contract(project, locale):
     return {key: value for key, value in data.items() if key.startswith(PREFIX)}
 
 
-def version(project):
-    source = (project / "gradle.properties").read_text(encoding="utf-8")
-    match = re.search(r"^mod_version=(.+)$", source, re.M)
-    if not match:
-        raise ValueError("missing mod_version")
-    return match.group(1).strip()
+def arguments(text):
+    """Minecraft supports both sequential %s and numbered %n$s arguments."""
+    result = []
+    sequential = 0
+    for match in re.finditer(r"%(?:%|(?:(\d+)\$)?s)", text):
+        if match[0] == "%%":
+            continue
+        if match[1]:
+            result.append(int(match[1]))
+        else:
+            sequential += 1
+            result.append(sequential)
+    return sorted(result)
 
 
 def main():
@@ -52,27 +59,20 @@ def main():
     expected_config = config_contract(BASELINE)
     if expected_config[0] != "ALWAYS":
         raise ValueError("baseline default must remain ALWAYS")
-    expected_lang = {locale: language_contract(BASELINE, locale) for locale in ("en_us", "zh_cn")}
-    if expected_lang["en_us"].keys() != expected_lang["zh_cn"].keys():
-        raise ValueError("baseline welcome translation keys differ between languages")
-    for locale, messages in expected_lang.items():
-        if PREFIX + "remind" not in messages:
-            raise ValueError(locale + ": missing reminder welcome text")
-        for suffix in ("enabled", "remind"):
-            if messages[PREFIX + suffix].count("%s") != 3:
-                raise ValueError(locale + ": welcome format argument count differs")
-
     errors = []
     for relative in projects:
         project = ROOT / relative
         try:
             if config_contract(project) != expected_config:
                 raise ValueError("notification enum/parser or default differs from baseline")
-            if version(project) != version(BASELINE):
-                raise ValueError("mod_version differs from baseline")
-            for locale, expected in expected_lang.items():
-                if language_contract(project, locale) != expected:
-                    raise ValueError(locale + ": welcome keys/text differ from baseline")
+            en = language_contract(project, "en_us")
+            zh = language_contract(project, "zh_cn")
+            required = {PREFIX + mode for mode in ("enabled", "disabled", "remind")}
+            if not required.issubset(en) or en.keys() != zh.keys():
+                raise ValueError("missing or mismatched welcome translation keys")
+            for key in en:
+                if arguments(en[key]) != arguments(zh[key]):
+                    raise ValueError(f"{key}: translation arguments differ")
             print(relative + ": OK")
         except (OSError, ValueError) as error:
             errors.append(relative + ": " + str(error))

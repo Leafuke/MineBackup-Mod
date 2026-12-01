@@ -47,6 +47,11 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.function.Consumer;
+import com.leafuke.minebackup.api.v2.OperationPresentation;
+import net.minecraft.commands.CommandSourceStack;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -63,14 +68,15 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             new InteropClient(
                     Config.restartDirectory().resolveSibling("interop-v3"),
                     new InteropClient.Listener() {
-                        public void snapshot(InteropSnapshot value, boolean visible) {
-                            onSnapshot(value, visible);
+                        public void snapshot(InteropSnapshot value, InteropClient.Binding origin) {
+                            onSnapshot(value, origin);
                         }
 
                         public void actionAcknowledged(UUID operation, String kind) {
                             if (!kind.equals("open")) return;
                             Exit previous = exit;
                             if (previous != null && previous.operation.equals(operation)) {
+                                synchronized (chats) { chats.remove(operation); }
                                 exit = null;
                                 MinecraftServer joined = server;
                                 if (joined != null)
@@ -83,7 +89,15 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                             }
                         }
 
+                        @Override public void receiptMissing(UUID id, InteropClient.Binding origin, String kind, String target) {
+                            if (kind.equals("setImportance")) return;
+                            var chat = chatFor(id, origin, target, kind.equals("backupAll"));
+                            if (chat != null) chat.unknown(kind.equals("restore"));
+                        }
+
                         public void unconfirmed(UUID id, boolean restore) {
+                            OperationChat chat = chatForUnconfirmed(id);
+                            if (chat != null) chat.unknown(restore);
                             operations.unconfirmed(id);
                             knotLink.unconfirmed(id);
                         }
@@ -104,6 +118,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         final UUID operation;
         final Path root;
         final RestoreSession.RejoinInfo info;
+        OperationChat chat;
         volatile boolean stopped, opening;
         volatile long startBefore;
 
@@ -115,8 +130,9 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         }
     }
 
-    private final java.util.LinkedHashMap<UUID, Boolean> announced =
-            new java.util.LinkedHashMap<>();
+    private final LinkedHashMap<UUID, OperationChat> chats = new LinkedHashMap<>();
+    private final Set<UUID> announcedConnections = new HashSet<>();
+    private volatile String currentWorldName = "";
     private final ScheduledExecutorService coordinator = Executors.newSingleThreadScheduledExecutor(
             daemonThreadFactory());
     private final CurrentWorldOperationCoordinator operations = new CurrentWorldOperationCoordinator(
@@ -142,7 +158,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private final AutoBackupScheduler automaticBackups =
-            new AutoBackupScheduler(operations, coordinator, this::broadcastAutomationReminder);
+            new AutoBackupScheduler(this::submitAutomatic, coordinator, this::broadcastAutomationReminder);
     private final DedicatedRestoreManager dedicatedRestore =
             new DedicatedRestoreManager(Config.restartDirectory());
 
@@ -180,9 +196,6 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return knotLink;
     }
 
-    public void completeClientRestore(boolean success, String reason) {
-        operations.completeClientRejoin(success, reason);
-    }
 
     private void onPlayerJoin(
             net.minecraft.server.network.ServerGamePacketListenerImpl handler,
@@ -221,7 +234,13 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         Path root = startingServer.getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize();
         Exit pending = exit;
         boolean expected = pending != null && pending.opening && pending.root.equals(root);
+        currentWorldName = startingServer.getWorldData().getLevelName();
+        if (currentWorldName.isBlank()) currentWorldName = root.getFileName().toString();
         if (!expected) {
+            synchronized (chats) {
+                chats.clear();
+                announcedConnections.clear();
+            }
             exit = null;
             operations.worldStarted(root);
             if (!dedicatedServer) link.enter(root, false);
@@ -298,23 +317,96 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         if (pending != null && pending.original == stoppedServer)
             pending.stopped = stoppedServer.getPlayerList().getPlayers().isEmpty();
         if (server == stoppedServer) {
+            synchronized (chats) {
+                chats.entrySet().removeIf(entry -> pending == null || !entry.getKey().equals(pending.operation));
+                announcedConnections.clear();
+            }
             server = null;
             operationsAvailable = false;
         }
     }
 
-    private final java.util.LinkedHashSet<UUID> recoveryNotices = new java.util.LinkedHashSet<>();
+    public boolean presented(UUID id) {
+        OperationChat chat;
+        synchronized (chats) { chat = chats.get(id); }
+        return chat != null && chat.presented();
+    }
 
-    public synchronized boolean presented(UUID operation){ return Boolean.TRUE.equals(announced.get(operation)) || recoveryNotices.contains(operation); }
+    /** Register a private audience before an explicit target can produce its first receipt. */
+    public void trackTarget(UUID id, CommandSourceStack source, String target, String ref) {
+        var b = link.binding();
+        if (b == null || b.world() == null) return;
+        boolean local = b.id() != null && b.choice().target().equals(target);
+        var player = source.getPlayer();
+        String caller = player == null ? "minebackup:console" : "minebackup:player:" + player.getUUID();
+        Consumer<Component> privateReply = message -> {
+            if (player == null || source.getServer().getPlayerList().getPlayer(player.getUUID()) == player)
+                source.sendSuccess(() -> message, false);
+        };
+        remember(id, newChat(id, b, target, ref, caller, OperationPresentation.defaults(),
+                local ? null : privateReply, source.getServer()));
+    }
 
-    private synchronized void onSnapshot(InteropSnapshot s, boolean visible) {
-        var presentation =
-                operations
-                        .activeSnapshot()
-                        .filter(h -> h.requestId().equals(s.operation()))
-                        .map(h -> operations.activePresentation())
-                        .orElse(com.leafuke.minebackup.api.v2.OperationPresentation.defaults());
-        if (visible && s.kind().equals("restore")) {
+    private OperationChat newChat(UUID id, InteropClient.Binding b, String target, String ref, String caller,
+            OperationPresentation presentation, Consumer<Component> recipient, MinecraftServer owner) {
+        boolean local = b.id() != null && b.choice().target().equals(target);
+        Component world = local ? Component.literal(currentWorldName) : link.status().choices().stream()
+                .filter(choice -> choice.endpoint().equals(b.endpoint()) && choice.target().equals(target))
+                .findFirst().<Component>map(choice -> Component.literal(choice.label()))
+                .orElseGet(() -> Component.translatable("minebackup.message.target_ref", target));
+        return new OperationChat(id, b, target, world, ref, presentation, caller, feedback, (message, attention) -> {
+            Exit pending = exit;
+            if (attention && !dedicatedServer && !operationsAvailable && pending != null && pending.operation.equals(id)) {
+                ClientHooks.showRestoreNotice(message, () -> exit == pending && !operationsAvailable);
+                return;
+            }
+            owner.executeIfPossible(() -> {
+                var current = link.binding();
+                if (server != owner || !operationsAvailable || !link.isCurrentWorld(b.world())
+                        || current != null && !current.endpoint().domain().equals(b.endpoint().domain())) return;
+                if (recipient == null) feedback.broadcastOnServer(owner, message);
+                else recipient.accept(message);
+            });
+        });
+    }
+
+    private OperationChat remember(UUID id, OperationChat chat) {
+        synchronized (chats) {
+            var previous = chats.get(id);
+            if (previous != null) return previous;
+            if (chats.size() >= 2048) chats.pollFirstEntry();
+            chats.put(id, chat);
+            return chat;
+        }
+    }
+
+    private OperationChat chatForUnconfirmed(UUID id) {
+        synchronized (chats) {
+            var chat = chats.get(id);
+            if (chat != null) return chat;
+        }
+        var b = link.binding();
+        if (b == null || operations.activeSnapshot().filter(h -> h.requestId().equals(id)).isEmpty()) return null;
+        return chatFor(id, b, b.choice().target(), false);
+    }
+
+    private OperationChat chatFor(UUID id, InteropClient.Binding b, String target, boolean bulk) {
+        synchronized (chats) {
+            var existing = chats.get(id);
+            if (existing != null) return existing;
+        }
+        MinecraftServer owner = server;
+        if (owner == null || b == null || !operationsAvailable || !bulk && !target.equals(b.choice().target())) return null;
+        synchronized (operations) {
+            var local = operations.activeSnapshot().filter(h -> h.requestId().equals(id));
+            return remember(id, newChat(id, b, target, operations.requestedBackup(id),
+                    local.map(h -> h.callerId()).orElse(""),
+                    local.isPresent() ? operations.activePresentation() : OperationPresentation.defaults(), null, owner));
+        }
+    }
+
+    private void onSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
+        if (origin != null && s.kind().equals("restore")) {
             synchronized (operations) {
                 if (s.state().equals("finished") && !s.recoveryPending()) {
                     observedRestores.remove(s.operation());
@@ -323,66 +415,34 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                 }
             }
         }
+        try {
+            presentSnapshot(s, origin);
+        } catch (RuntimeException failure) {
+            MineBackup.LOGGER.warn("Could not display operation {}", s.operation(), failure);
+        }
         knotLink.observed(s);
         operations.observe(s);
-        if (!visible || !Set.of("backup", "restore", "backupAll").contains(s.kind())) return;
-        Boolean terminalSeen = announced.get(s.operation());
-        if(s.recoveryPending()){
-            if(recoveryNotices.add(s.operation())){
-                if(recoveryNotices.size()>2048)recoveryNotices.removeFirst();
-                feedback.optional(presentation,MessageSlot.RESTORE_FAILED,Component.translatable("minebackup.interop.recovery_required",
-                        s.operation().toString().substring(0,8)));
-            }
-            return;
-        }
-        recoveryNotices.remove(s.operation());
-        if (Boolean.TRUE.equals(terminalSeen)) return;
-        if (announced.size() >= 2048 && terminalSeen == null) announced.pollFirstEntry();
-        if (s.state().equals("queued") || s.state().equals("running")) {
-            if (announced.put(s.operation(), false) == null)
-                feedback.optional(
-                        presentation,
-                        s.kind().equals("restore")
-                                ? MessageSlot.RESTORE_PREPARING
-                                : MessageSlot.BACKUP_STARTED,
-                        Component.translatable("minebackup.interop.queued"));
-        } else if (s.result() != null) {
-            announced.put(s.operation(), true);
-            boolean restore = s.kind().equals("restore");
-            String outcome = s.result().get("outcome").getAsString();
-            if (!outcome.equals("succeeded")) {
-                if (s.result().has("updatedFiles")) {
-                    var key = s.result().has("code") && s.result().get("code").getAsString().equals("game_release_unconfirmed")
-                            ? "minebackup.interop.copy_release_unknown" : "minebackup.interop.copy_incomplete";
-                    feedback.optional(presentation, MessageSlot.BACKUP_FAILED,
-                            Component.translatable(key, s.result().get("updatedFiles").getAsInt()));
-                    return;
+    }
+
+    private void presentSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
+        if (origin != null && Set.of("backup", "restore", "backupAll").contains(s.kind())) {
+            var chat = chatFor(s.operation(), origin, s.target(), s.kind().equals("backupAll"));
+            if (chat != null) {
+                boolean announce = false;
+                if (chat.manual && chat.optional()) {
+                    synchronized (chats) { announce = announcedConnections.add(chat.binding.endpoint().instance()); }
                 }
-                String key = restore && "rolledBack".equals(s.disk())
-                        ? "minebackup.interop.rolled_back"
-                        : outcome.equals("cancelled")
-                                ? "minebackup.interop.cancelled"
-                                : "minebackup.interop.failed";
-                feedback.optional(presentation, restore ? MessageSlot.RESTORE_FAILED : MessageSlot.BACKUP_FAILED,
-                        Component.translatable(key, s.operation().toString().substring(0, 8)));
-            } else {
-                boolean unchanged = s.result().has("effect")
-                        && s.result().get("effect").getAsString().equals("unchanged");
-                boolean copied = s.result().has("effect") && s.result().get("effect").getAsString().equals("copied")
-                        || s.result().has("counts") && s.result().getAsJsonObject("counts").has("updated")
-                        && s.result().getAsJsonObject("counts").get("updated").getAsInt() > 0;
-                String key = restore ? "minebackup.interop.restored"
-                        : s.result().has("verified") && s.result().get("verified").getAsBoolean() ? "minebackup.interop.copy_verified"
-                        : copied ? "minebackup.interop.copied"
-                        : unchanged
-                                ? s.warnings() ? "minebackup.interop.no_changes_warning" : "minebackup.message.backup.no_changes"
-                                : s.warnings() ? "minebackup.interop.backup_warning" : "minebackup.interop.backed_up";
-                feedback.optional(presentation, restore ? MessageSlot.RESTORE_SUCCEEDED : MessageSlot.BACKUP_SUCCEEDED,
-                        Component.translatable(key));
+                if (announce) {
+                    var choice = chat.binding.choice();
+                    String software = choice.endpoint().product().equals("minebackup") ? "MineBackup" : "FolderRewind";
+                    if (!choice.appVersion().isBlank()) software += " " + choice.appVersion();
+                    chat.progress(Component.translatable("minebackup.message.handshake.success", software));
+                }
+                if (s.kind().equals("restore")) chat.pinBackup(operations.requestedBackup(s.operation()));
+                if (operations.invalidProtectionReceipt(s)) chat.invalidProtection();
+                else chat.observe(s, ref -> link.backupName(chat.binding, chat.target, ref));
             }
         }
-        MineBackup.LOGGER.debug(
-                "Interop operation {} revision {} state {}", s.operation(), s.rev(), s.state());
     }
 
     private CompletionStage<Ack> gameStep(
@@ -403,8 +463,12 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             ClientHooks.requestRejoin(
                     pending.info,
                     new RestoreUiMessages(
-                            Component.translatable("minebackup.message.restore.rejoining"),
-                            Component.translatable("committed".equals(snap.disk()) ? "minebackup.message.restore.success_overlay" : "minebackup.interop.original_opened")),
+                            restoreText(pending, MessageSlot.RESTORE_REJOIN, "minebackup.message.restore.rejoining"),
+                            "committed".equals(snap.disk())
+                                    ? restoreText(pending, MessageSlot.RESTORE_SUCCEEDED, "minebackup.message.restore.success_overlay")
+                                    : Component.translatable("minebackup.interop.original_opened"),
+                            reason -> pending.chat == null ? reason : feedback.resolve(pending.chat.presentation,
+                                    MessageSlot.RESTORE_FAILED, reason, pending.chat.world, pending.chat.backup(), reason)),
                     () -> live.getAsBoolean() && exit == pending,
                     (ok, reason) -> {
                         boolean correct =
@@ -434,8 +498,18 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                             return;
                         }
                         switch (step.kind()) {
-                            case "saveAndFreeze" -> hotSave.begin(current, step.id(), deadline,
-                                    () -> current == server && operationsAvailable && live.getAsBoolean(), answer);
+                            case "saveAndFreeze" -> {
+                                var chat = chatFor(snap.operation(), b, snap.target(), snap.kind().equals("backupAll"));
+                                hotSave.begin(current, step.id(), deadline,
+                                        () -> current == server && operationsAvailable && live.getAsBoolean(), answer,
+                                        normal -> {
+                                            if (chat != null) chat.released(normal);
+                                        });
+                                answer.thenAccept(ack -> {
+                                    if (chat != null && ack.outcome().equals("frozen"))
+                                        chat.progress(Component.translatable("minebackup.broadcast.hot_backup.complete", chat.world));
+                                });
+                            }
                             case "thaw" -> answer.complete(hotSave.thaw(current, step.releases()));
                             case "saveAndExit" -> {
                                 if (exit != null
@@ -458,6 +532,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                                         root.getFileName().toString(),
                                                         lan.reopen(),
                                                         lan.port()));
+                                pending.chat = chatFor(snap.operation(), b, snap.target(), false);
                                 if (!dedicatedServer) {
                                     // Persist the local close fence before any player is
                                     // disconnected or release is acknowledged.
@@ -500,6 +575,16 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return answer;
     }
 
+    private Component restoreText(Exit pending, MessageSlot slot, String key) {
+        Component original = Component.translatable(key);
+        if (pending.chat == null) return original;
+        Component resolved = pending.chat.resolve(slot, original);
+        // The LAN client recognizes this wrapper even when an addon supplies the visible text.
+        if (slot == MessageSlot.RESTORE_KICK && resolved != original)
+            return Component.translatableWithFallback("minebackup.message.restore.kick_custom", "%s", resolved);
+        return resolved;
+    }
+
     private void beginV3Release(
             MinecraftServer current,
             Exit pending,
@@ -507,7 +592,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             CompletableFuture<Ack> answer,
             BooleanSupplier live) {
         exit = pending;
-        disconnectPlayers(current, Component.translatable("minebackup.message.restore.kick"));
+        disconnectPlayers(current, restoreText(pending, MessageSlot.RESTORE_KICK, "minebackup.message.restore.kick"));
         sidecarWorker.execute(
                 () -> {
                     int stable = 0;
@@ -588,8 +673,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                     exit = pending;
                                     disconnectPlayers(
                                             current,
-                                            Component.translatable(
-                                                    "minebackup.message.restore.kick"));
+                                            restoreText(pending, MessageSlot.RESTORE_KICK, "minebackup.message.restore.kick"));
                                     if (operations
                                             .activeSnapshot()
                                             .filter(s -> s.requestId().equals(snap.operation()))
@@ -714,6 +798,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     @Override
     public OperationHandle<BackupResult> backupCurrent(BackupRequest request) {
         OperationHandle<BackupResult> handle = operations.backupCurrent(request);
+        rememberLocal(handle);
         automaticBackups.observeExternalBackup(handle);
         return handle;
     }
@@ -721,6 +806,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     @Override
     public com.leafuke.minebackup.api.v2.OperationHandle<com.leafuke.minebackup.api.v2.ProtectedBackupResult> backupProtectedCurrent(BackupRequest request) {
         var handle = operations.startBackup(request, true);
+        rememberLocal(handle);
         automaticBackups.observeExternalBackup(handle);
         return handle.protectedView();
     }
@@ -746,7 +832,9 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         availability.reason());
             }
         }
-        return operations.restoreCurrent(request);
+        var handle = operations.restoreCurrent(request);
+        rememberLocal(handle);
+        return handle;
     }
 
     public Optional<InternalRestoreHandle> pendingRestore() {
@@ -881,6 +969,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return new CurrentWorldOperationCoordinator.CountdownListener() {
             @Override
             public void onStarted(InternalRestoreHandle handle, int seconds) {
+                if (handle instanceof RestoreOperationHandle restore) restore.announcedCountdown = true;
                 feedback.optional(
                         operations.activePresentation(),
                         MessageSlot.RESTORE_COUNTDOWN_STARTED,
@@ -890,22 +979,25 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
 
             @Override
             public void onTick(InternalRestoreHandle handle, int seconds) {
-                MutableComponent message = Component.translatable(
-                        "minebackup.message.restore.countdown.tick",
-                        seconds);
-                message.append(Component.literal(" "));
-                message.append(actionLink(
-                        "minebackup.message.restore.countdown.confirm",
-                        "/mb confirm"));
-                message.append(Component.literal(" "));
-                message.append(actionLink(
-                        "minebackup.message.restore.countdown.cancel",
-                        "/mb stop"));
-                feedback.optional(
-                        operations.activePresentation(),
-                        MessageSlot.RESTORE_COUNTDOWN_TICK,
-                        message,
-                        seconds);
+                MinecraftServer owner = server;
+                var presentation = operations.activePresentation();
+                if (owner == null || presentation.feedbackPolicy() == com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED) return;
+                var message = feedback.resolve(presentation, MessageSlot.RESTORE_COUNTDOWN_TICK,
+                        Component.translatable("minebackup.message.restore.countdown.tick", seconds), seconds);
+                var confirm = feedback.resolve(presentation, MessageSlot.RESTORE_CONFIRM,
+                        Component.translatable("minebackup.message.restore.countdown.confirm"));
+                var cancel = feedback.resolve(presentation, MessageSlot.RESTORE_CANCEL,
+                        Component.translatable("minebackup.message.restore.countdown.cancel"));
+                owner.executeIfPossible(() -> {
+                    if (owner != server || handle.phase() != com.leafuke.minebackup.api.v2.OperationPhase.COUNTING_DOWN) return;
+                    var controls = message.copy().append(" ").append(actionLink(confirm, "/mb confirm"))
+                            .append(" ").append(actionLink(cancel, "/mb stop"));
+                    owner.sendSystemMessage(message);
+                    for (var player : owner.getPlayerList().getPlayers()) {
+                        player.sendSystemMessage(CommandPermissions.canUse(player.createCommandSourceStack(),
+                                CommandCapability.RESTORE) ? controls : message);
+                    }
+                });
             }
 
             @Override
@@ -924,20 +1016,46 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
 
             @Override
             public void onSubmitted(InternalRestoreHandle handle) {
-                feedback.optional(
-                        operations.activePresentation(),
-                        MessageSlot.RESTORE_PREPARING,
-                        Component.translatable("minebackup.message.restore.countdown.submitted"));
+                if (handle instanceof RestoreOperationHandle restore && restore.announcedCountdown
+                        && restore.request().presentation().feedbackPolicy() != com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED)
+                    feedback.broadcast(Component.translatable("minebackup.message.restore.countdown.submitting"));
             }
         };
     }
 
     private static MutableComponent actionLink(String translationKey, String command) {
-        return Component.translatable(translationKey).withStyle(style -> style
+        return actionLink(Component.translatable(translationKey), command);
+    }
+
+    private static MutableComponent actionLink(Component label, String command) {
+        return label.copy().withStyle(style -> style
                 .withClickEvent(new ClickEvent.RunCommand(command))
                 .withHoverEvent(new HoverEvent.ShowText(
-                        Component.translatable(translationKey)))
+                        label))
                 .withUnderlined(true));
+    }
+
+    private void rememberLocal(OperationHandle<?> handle) {
+        var b = link.binding();
+        if (b != null && !handle.phase().isTerminal())
+            chatFor(handle.id(), b, b.choice().target(), false);
+    }
+
+    private OperationHandle<BackupResult> submitAutomatic(BackupRequest request) {
+        MinecraftServer owner = server;
+        String world = currentWorldName;
+        var handle = operations.backupCurrent(request);
+        rememberLocal(handle);
+        if (owner != null) handle.completion().thenAccept(result -> result.failure().ifPresent(failure -> {
+            if (failure.code() == OperationFailure.Code.BUSY) return;
+            owner.executeIfPossible(() -> {
+                if (owner == server && operationsAvailable && !presented(handle.id())) {
+                    var detail = com.leafuke.minebackup.command.FailureMessages.detail(failure, handle.id().toString().substring(0, 8));
+                    feedback.broadcastOnServer(owner, Component.translatable("minebackup.broadcast.backup.notice", world, detail));
+                }
+            });
+        }));
+        return handle;
     }
 
     private void broadcastAutomationReminder() {

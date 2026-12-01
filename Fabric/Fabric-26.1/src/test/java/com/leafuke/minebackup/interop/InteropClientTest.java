@@ -80,7 +80,7 @@ class InteropClientTest {
                     };
                 },
                 new InteropClient.Listener() {
-                    public void snapshot(InteropSnapshot s, boolean visible) {
+                    public void snapshot(InteropSnapshot s, InteropClient.Binding origin) {
                         observed.add(s);
                     }
 
@@ -159,6 +159,34 @@ class InteropClientTest {
                 }
             default:
                 throw new AssertionError(type);
+        }
+    }
+
+    @Test
+    void backupNameMatchesExactRefAcrossPagesAndCachesOnlyThatTarget() throws Exception {
+        var requests = new AtomicInteger();
+        try (var link = client((inst, type, body, timeout) -> {
+            if (!type.equals("catalog")) return business(inst, type, body, timeout);
+            assertEquals("backups", string(body, "view"));
+            requests.incrementAndGet();
+            var page = new JsonArray();
+            if (!string(body, "targetRef").equals("target")) return object("items", page);
+            if (!body.has("cursor")) {
+                page.add(object("backupRef", "newer", "label", "Different backup"));
+                return object("items", page, "nextCursor", "page-two");
+            }
+            page.add(object("backupRef", "owned", "label", "Original backup"));
+            return object("items", page);
+        })) {
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            for (int i = 0; i < 100 && link.binding() == null; i++) Thread.sleep(20);
+            var origin = link.binding();
+            assertNotNull(origin);
+            assertEquals("Original backup", link.backupName(origin, "target", "owned").get(2, TimeUnit.SECONDS));
+            assertEquals("Different backup", link.backupName(origin, "target", "newer").join());
+            assertEquals(2, requests.get());
+            assertEquals("", link.backupName(origin, "other", "owned").join());
+            assertEquals(0, writes.get());
         }
     }
 

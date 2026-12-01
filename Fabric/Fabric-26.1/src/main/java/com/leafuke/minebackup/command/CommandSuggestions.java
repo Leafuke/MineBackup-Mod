@@ -48,14 +48,11 @@ public final class CommandSuggestions {
                 return builder.build();
             }
             String remaining = normalizeRemaining(builder.getRemaining());
-            List<String> folders = splitList(data);
-            for (int index = 0; index < folders.size(); index++) {
-                String folder = folders.get(index);
-                if (matches(folder, remaining) || String.valueOf(index).startsWith(remaining)) {
-                    builder.suggest(
-                            StringArgumentType.escapeIfRequired(folder),
-                            new LiteralMessage("#" + index));
-                }
+            for (var row : rows(data)) {
+                String target = row.get("targetRef").getAsString();
+                String label = row.get("label").getAsString();
+                if (matches(target, remaining) || matches(label, remaining))
+                    builder.suggest(StringArgumentType.escapeIfRequired(target), new LiteralMessage(label));
             }
             return builder.build();
         });
@@ -74,10 +71,11 @@ public final class CommandSuggestions {
                 return builder.build();
             }
             String remaining = normalizeRemaining(builder.getRemaining());
-            for (String backup : splitList(data)) {
-                if (matches(backup, remaining)) {
-                    builder.suggest(StringArgumentType.escapeIfRequired(backup));
-                }
+            for (var row : rows(data)) {
+                String ref = row.get("backupRef").getAsString();
+                String label = row.get("label").getAsString();
+                if (matches(ref, remaining) || matches(label, remaining))
+                    builder.suggest(StringArgumentType.escapeIfRequired(ref), new LiteralMessage(label));
             }
             return builder.build();
         });
@@ -95,35 +93,13 @@ public final class CommandSuggestions {
             String remaining = normalizeRemaining(builder.getRemaining());
             for (var entry : result.entries()) {
                 String backup = entry.backupId().value();
-                if (matches(backup, remaining)) {
-                    builder.suggest(StringArgumentType.escapeIfRequired(backup));
+                String label = entry.comment().orElse(backup);
+                if (matches(backup, remaining) || matches(label, remaining)) {
+                    builder.suggest(StringArgumentType.escapeIfRequired(backup), new LiteralMessage(label));
                 }
             }
             return builder.build();
         });
-    }
-
-    static List<String> splitList(String data) {
-        if (data != null && data.stripLeading().startsWith("[")) {
-            return rows(data).stream()
-                    .map(
-                            row ->
-                                    row.has("targetRef")
-                                            ? row.get("targetRef").getAsString()
-                                            : row.get("backupRef").getAsString())
-                    .toList();
-        }
-        if (data == null || data.isBlank()) {
-            return List.of();
-        }
-        List<String> values = new ArrayList<>();
-        for (String item : data.split(";", -1)) {
-            String trimmed = item.trim();
-            if (!trimmed.isEmpty()) {
-                values.add(trimmed);
-            }
-        }
-        return List.copyOf(values);
     }
 
     private static CompletableFuture<List<ConfigDescriptor>> queryConfigs() {
@@ -168,23 +144,9 @@ public final class CommandSuggestions {
     }
 
     private static List<ConfigDescriptor> parseConfigs(String data) {
-        if (data != null && data.stripLeading().startsWith("[{"))
-            return rows(data).stream()
-                    .map(
-                            row ->
-                                    new ConfigDescriptor(
-                                            row.get("configRef").getAsString(),
-                                            row.get("label").getAsString()))
-                    .toList();
-        if ("[]".equals(data)) return List.of();
-        List<ConfigDescriptor> configs = new ArrayList<>();
-        for (String item : splitList(data)) {
-            String[] parts = item.split(",", 2);
-            if (parts.length == 2 && !parts[0].isBlank() && !parts[1].isBlank()) {
-                configs.add(new ConfigDescriptor(parts[0].trim(), parts[1].trim()));
-            }
-        }
-        return List.copyOf(configs);
+        return rows(data).stream()
+                .map(row -> new ConfigDescriptor(row.get("configRef").getAsString(), row.get("label").getAsString()))
+                .toList();
     }
 
     private static boolean matches(String candidate, String remaining) {

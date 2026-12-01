@@ -36,24 +36,11 @@ public final class MineBackupClient implements ClientModInitializer {
             }
 
             @Override
-            public void restoreFailed(Component message, java.util.function.BooleanSupplier current) {
-                ClientRejoinController.restoreFailed(Minecraft.getInstance(), message, current);
-            }
-
-            @Override
-            public void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages) {
+            public void showRestoreNotice(Component message, java.util.function.BooleanSupplier current) {
                 Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.requestRejoin(client, info, messages);
-                }
-            }
-
-            @Override
-            public void restoreFailed(Component message) {
-                Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.restoreFailed(client, message);
-                }
+                client.execute(() -> {
+                    if (current.getAsBoolean()) ClientRejoinController.showNotice(client, message);
+                });
             }
         });
 

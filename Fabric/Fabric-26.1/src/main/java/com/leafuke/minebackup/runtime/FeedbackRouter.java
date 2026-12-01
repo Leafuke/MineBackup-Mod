@@ -27,24 +27,20 @@ final class FeedbackRouter {
         MinecraftServer current = server.get();
         if (current != null) {
             current.executeIfPossible(() ->
-                    current.getPlayerList().broadcastSystemMessage(message, false));
+                    broadcastOnServer(current, message));
         }
     }
 
     void broadcastOnServer(MinecraftServer current, Component message) {
         Objects.requireNonNull(current, "current");
         Objects.requireNonNull(message, "message");
-        current.getPlayerList().broadcastSystemMessage(message, false);
+        if (server.get() == current) current.getPlayerList().broadcastSystemMessage(message, false);
     }
 
     void optional(OperationPresentation presentation, MessageSlot slot, Component defaultMessage, Object... args) {
         if (presentation.feedbackPolicy() == FeedbackPolicy.CALLER_MANAGED) {
             return;
         }
-        broadcast(resolve(presentation, slot, defaultMessage, args));
-    }
-
-    void mandatory(OperationPresentation presentation, MessageSlot slot, Component defaultMessage, Object... args) {
         broadcast(resolve(presentation, slot, defaultMessage, args));
     }
 

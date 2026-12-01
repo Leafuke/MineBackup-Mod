@@ -23,6 +23,7 @@ class HotSaveCoordinatorTest {
     private final ManualScheduler scheduler = new ManualScheduler();
     private final WorldSave worldSave = new WorldSave();
     private long now;
+    private final java.util.List<Boolean> releases = new java.util.ArrayList<>();
     private final HotSaveCoordinator<World> coordinator = new HotSaveCoordinator<>(worldSave, scheduler, () -> now);
 
     @AfterEach
@@ -44,12 +45,14 @@ class HotSaveCoordinatorTest {
         world.runTask();
         assertEquals("frozen", answer.join().outcome());
         assertEquals(175, scheduler.last.getDelay(SECONDS));
+        assertTrue(releases.isEmpty());
 
         world.live = false;
         coordinator.tick(world);
         assertTrue(coordinator.thaw(world, step).continuous());
         assertNull(world.owner);
         assertFalse(coordinator.thaw(world, step).continuous());
+        assertEquals(java.util.List.of(true), releases);
     }
 
     @Test
@@ -60,6 +63,7 @@ class HotSaveCoordinatorTest {
         assertEquals("abandoned", answer.join().outcome());
         assertNull(world.owner);
         assertNull(scheduler.last);
+        assertTrue(releases.isEmpty());
     }
 
     @Test
@@ -88,6 +92,7 @@ class HotSaveCoordinatorTest {
         world.runTask();
         assertEquals("failed", answer.join().outcome());
         assertNull(ownerAtReply.join());
+        assertEquals(java.util.List.of(false), releases);
     }
 
     @Test
@@ -149,7 +154,7 @@ class HotSaveCoordinatorTest {
 
     private CompletableFuture<Ack> start(World world, UUID step) {
         var answer = new CompletableFuture<Ack>();
-        coordinator.begin(world, step, now + SECONDS.toNanos(30), () -> world.live, answer);
+        coordinator.begin(world, step, now + SECONDS.toNanos(30), () -> world.live, answer, releases::add);
         return answer;
     }
 

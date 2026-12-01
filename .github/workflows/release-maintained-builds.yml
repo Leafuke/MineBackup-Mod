@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Check maintained join notification parity
+      - name: Check join notifications for each maintained target
         run: python3 scripts/check_join_notification_parity.py
 
       - name: Read maintained project versions

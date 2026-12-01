@@ -6,6 +6,7 @@ import com.leafuke.minebackup.restore.RestoreSession;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.SelectWorldScreen;
 import net.minecraft.client.server.IntegratedServer;
@@ -24,7 +25,7 @@ public final class ClientRejoinController {
     private static int delayTicks;
     private static int elapsedTicks;
     private static java.util.function.BooleanSupplier currentSession = () -> true;
-    private static java.util.function.BiConsumer<Boolean, String> completion = MineBackup::completeClientRestore;
+    private static java.util.function.BiConsumer<Boolean, String> completion = null;
     private static long clientGeneration;
 
     private static Config.HostReopen lanReopenSettings;
@@ -34,13 +35,6 @@ public final class ClientRejoinController {
     private static boolean randomFallbackTried;
 
     private ClientRejoinController() {
-    }
-
-    public static void requestRejoin(
-            Minecraft client,
-            RestoreSession.RejoinInfo info,
-            RestoreUiMessages messages) {
-        requestRejoin(client, info, messages, () -> true, MineBackup::completeClientRestore);
     }
 
     public static void requestRejoin(Minecraft client, RestoreSession.RejoinInfo info, RestoreUiMessages messages,
@@ -56,6 +50,7 @@ public final class ClientRejoinController {
                     currentSession = current;
                     completion = finished;
                     clientGeneration++;
+                    uiMessages = messages;
                     String levelId = sanitizeLevelId(info.levelId());
                     if (levelId == null) {
                         finishFailure(client, "invalid_level_id");
@@ -65,7 +60,6 @@ public final class ClientRejoinController {
                     rejoinInfo =
                             new RestoreSession.RejoinInfo(
                                     levelId, info.reopenLan(), info.lanPort());
-                    uiMessages = messages;
                     delayTicks = REJOIN_DELAY_TICKS;
                     elapsedTicks = 0;
 
@@ -77,28 +71,14 @@ public final class ClientRejoinController {
                 });
     }
 
-    public static void restoreFailed(Minecraft client, Component message) {
-        restoreFailed(client, message, () -> true);
-    }
-
-    public static void restoreFailed(Minecraft client, Component message, java.util.function.BooleanSupplier current) {
-        client.execute(() -> {
-            if (!current.getAsBoolean()) return;
-            resetRejoinState();
-            resetLanReopenState();
-            if (client.player != null) {
-                client.player.sendSystemMessage(message);
-            } else {
-                // Show the message and provide a way back to the world selection screen
-                client.disconnect(new GenericMessageScreen(message), false);
-                try {
-                    client.setScreen(new SelectWorldScreen(new TitleScreen()));
-                } catch (RuntimeException exception) {
-                    MineBackup.LOGGER.warn("Failed to open world selection after restore failure", exception);
-                    client.setScreen(new TitleScreen());
-                }
-            }
-        });
+    static void showNotice(Minecraft client, Component message) {
+        if (client.player != null) {
+            client.player.sendSystemMessage(message);
+            return;
+        }
+        client.setScreen(new AlertScreen(() -> client.setScreen(new LinkStatusScreen(
+                new SelectWorldScreen(new TitleScreen()), null)), Component.translatable("minebackup.interop.title"),
+                message, Component.translatable("minebackup.interop.view_status"), true));
     }
 
     public static void onClientTick(Minecraft client) {
@@ -218,6 +198,7 @@ public final class ClientRejoinController {
             return;
         }
         var finished = completion;
+        var messages = uiMessages;
         resetRejoinState();
         resetLanReopenState();
         finished.accept(false, reason);
@@ -225,22 +206,13 @@ public final class ClientRejoinController {
         // Show user-friendly error message
         Component errorMessage = Component.translatable(
                 "minebackup.message.restore.rejoin_error." + reason);
-        if (client.player != null) {
-            client.player.sendSystemMessage(errorMessage);
-        }
-
-        try {
-            client.setScreen(new SelectWorldScreen(new TitleScreen()));
-        } catch (RuntimeException exception) {
-            MineBackup.LOGGER.warn("Failed to open world selection after restore failure", exception);
-            client.setScreen(new TitleScreen());
-        }
+        showNotice(client, messages == null ? errorMessage : messages.failureMessage().apply(errorMessage));
     }
 
     private static void resetRejoinState() {
         clientGeneration++;
         currentSession = () -> true;
-        completion = MineBackup::completeClientRestore;
+        completion = null;
         state = State.IDLE;
         rejoinInfo = null;
         uiMessages = null;

@@ -12,17 +12,46 @@ import java.util.Optional;
 public final class FailureMessages {
     private FailureMessages() {}
 
+    public static Component status(String code, String detail) {
+        return switch (code) {
+            case "result_unknown", "recovery_required" -> detail.isBlank()
+                    ? Component.translatable("minebackup.interop." + code + "_generic")
+                    : Component.translatable("minebackup.interop." + code, detail);
+            case "online", "connected", "target_not_found", "upgrade_plugin", "plugin_active", "plugin_missing",
+                    "plugin_disabled", "plugin_unavailable", "plugin_notApplicable" ->
+                    Component.translatable("minebackup.interop." + code, detail.isBlank()
+                            ? Component.translatable("minebackup.message.backup_software") : Component.literal(detail));
+            case "offline", "busy", "stale_ref", "stale_binding", "wrong_instance", "target_ambiguous",
+                    "target_unverified", "world_in_use", "preferred_unavailable", "relay_unreachable",
+                    "backend_offline", "protocol_mismatch", "response_timeout", "unsupported_option",
+                    "submission_expired", "cursor_expired", "step_expired", "request_conflict", "step_conflict",
+                    "invalid_message" -> Component.translatable("minebackup.interop." + code);
+            default -> Component.translatable("minebackup.interop.unverified");
+        };
+    }
+
     public static Component observation(com.leafuke.minebackup.interop.InteropClient.Observation observation) {
-        var s=observation.snapshot();
-        String summary;
-        if(s.recoveryPending())summary="recovery_required";
-        else if("openFailed".equals(s.followUp()))summary="rejoin_failed";
-        else if("scriptStarted".equals(s.followUp()))summary="script_started";
-        else if("unresolved".equals(s.state()))summary="result_unknown";
-        else if(s.result()!=null)summary=s.result().get("outcome").getAsString().equals("succeeded")?"completed":"ended";
-        else summary=s.state().equals("queued")?"pending":"running";
-        return Component.translatable("minebackup.interop.stage",observation.backend(),
-                s.operation().toString().substring(0,8),Component.translatable("minebackup.interop.stage."+summary));
+        var s = observation.snapshot();
+        String stage;
+        if (s.recoveryPending()) stage = "recovery_required";
+        else if ("unresolved".equals(s.state())) stage = "result_unknown";
+        else if ("openFailed".equals(s.followUp())) stage = "rejoin_failed";
+        else if ("abandoned".equals(s.followUp()) || "unconfirmed".equals(s.followUp())) stage = "return_unknown";
+        else if ("rolledBack".equals(s.disk())) stage = "rolled_back";
+        else if ("scriptStarted".equals(s.followUp())) stage = "script_started";
+        else if ("opened".equals(s.followUp())) stage = "opened";
+        else if ("waiting".equals(s.followUp()) && "committed".equals(s.disk())) stage = "return_waiting";
+        else if (s.result() != null) {
+            stage = switch (s.result().get("outcome").getAsString()) {
+                case "succeeded" -> "completed";
+                case "cancelled" -> "cancelled";
+                default -> "ended";
+            };
+        } else stage = s.state().equals("queued") ? "pending" : "running";
+        var line = Component.translatable("minebackup.interop.stage", observation.backend(),
+                s.operation().toString().substring(0, 8), Component.translatable("minebackup.interop.stage." + stage));
+        if (s.warnings()) line.append(Component.translatable("minebackup.interop.warning_suffix"));
+        return line;
     }
 
     public static Component message(Throwable error) {
@@ -35,23 +64,27 @@ public final class FailureMessages {
     }
 
     public static Component detail(OperationFailure failure) {
-        String k = failure.message();
-        if (java.util.Set.of(
-                        "result_unknown",
-                        "stale_ref",
-                        "stale_binding",
-                        "target_unverified",
-                        "target_ambiguous",
-                        "upgrade_plugin",
-                        "plugin_missing",
-                        "plugin_disabled",
-                        "response_timeout",
-                        "protocol_mismatch",
-                        "backend_offline",
-                        "relay_unreachable",
-                        "recovery_required")
-                .contains(k)) return Component.translatable("minebackup.interop." + k, "");
-        return message(failure.code());
+        return detail(failure, "");
+    }
+
+    public static Component detail(OperationFailure failure, String operation) {
+        String key = failure.message();
+        return switch (key) {
+            case "result_unknown", "recovery_required" -> operation.isBlank()
+                    ? Component.translatable("minebackup.interop." + key + "_generic")
+                    : Component.translatable("minebackup.interop." + key, operation);
+            case "target_not_found", "upgrade_plugin", "plugin_missing", "plugin_disabled",
+                    "plugin_unavailable" -> Component.translatable("minebackup.interop." + key,
+                            Component.translatable("minebackup.message.backup_software"));
+            case "stale_ref", "stale_binding", "target_unverified", "target_ambiguous", "wrong_instance",
+                    "response_timeout", "protocol_mismatch", "backend_offline", "relay_unreachable",
+                    "unsupported_option", "busy", "world_in_use", "request_conflict", "submission_expired",
+                    "cursor_expired", "step_expired", "step_conflict", "invalid_message" ->
+                    Component.translatable("minebackup.interop." + key);
+            default -> !operation.isBlank() && (failure.code() == OperationFailure.Code.BACKEND_REJECTED
+                    || failure.code() == OperationFailure.Code.RESTORE_FAILED)
+                    ? Component.translatable("minebackup.interop.task_failed", operation) : message(failure.code());
+        };
     }
 
     public static Component message(OperationFailure.Code code) {
