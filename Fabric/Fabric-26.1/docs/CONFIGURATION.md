@@ -7,13 +7,33 @@ configuration.
 The join-status notification setting introduced in 3.4.1 is also available on
 all other maintained mod targets; each target retains its own permission model.
 
+## In-game settings
+
+In a world, type `/mbconfig` in chat or bind **Open MineBackup settings** in Controls. From the title screen, use the MineBackup configuration entry in Mod Menu. Without Mod Menu, choose **Options → MineBackup Settings**.
+
+Select General, Restore, LAN or Advanced directly. General includes Link status and Current world automation. Hover over a control for its scope and timing. **Defaults** resets the current category in the draft. **Save** applies all edited global categories. **Current world automation** has its own Save and Cancel buttons. Returning from that page preserves the global draft. Use a local world to edit its plan. On another player's LAN or a remote server, your client preferences are editable. Server administrators can use the existing server commands there.
+
+If the global file was unreadable, restore file access and select **Refresh settings**. On a conflict, review the current and edited values before saving. A normal refresh uses the loaded snapshot. Update checks run on the next client launch. A restore captures its countdown at admission. LAN reopening and reconnect attempts capture their timing when each session starts. Turning client reconnect off stops further attempts. A time limit that expires before the first attempt displays a warning.
+
+## Backup project for this world
+
+Open **General → Link status**. The page reads the server’s projects in singleplayer, LAN and dedicated multiplayer. The server checks the same browse and target-restore permissions as `/mb status select`. On older servers use their available commands. Selecting in settings changes the destination without starting a backup.
+
+| Command | Effect |
+| --- | --- |
+| `/mb status select <choice>` | Use the verified project for this session. An existing pin applies again next session. |
+| `/mb status fix <choice>` | Use the project automatically across restarts, including scheduled and addon backups. |
+| `/mb status ask` | Clear the fixed choice and ask when several projects match. |
+
+The default asks on the first manual backup of a world session if multiple projects match. Choose in chat within two minutes to continue with the original comment. Players who only have backup permission can retry once an administrator selects. Background requests that require selection end immediately. The normal schedule continues. Existing world preferences appear as last used. The current session belongs to the server, including when individual players reconnect.
+
 ## Files and loading
 
 - Global settings: `config/minebackup.properties`.
 - World automation: `config/minebackup/worlds/<SHA-256>.properties`.
 - Dedicated restore state and helper files: `config/minebackup/restart/`.
 
-Global settings and the current world's automation file are loaded when the
+The client loads global settings at startup. Global settings and the current world's automation file are loaded when the
 Minecraft server starts. In singleplayer, opening a world starts its integrated
 server. Restart the server or reopen the world after editing a global file.
 `/mb auto start` and `/mb auto stop` write and apply the world file immediately.
@@ -35,7 +55,7 @@ unrelated custom keys in `minebackup.properties`.
 | `lan.clientReconnect.initialDelayTicks` | `200` | integer `40..600` | LAN guest client | Delay before the first reconnect attempt. |
 | `lan.clientReconnect.retryIntervalTicks` | `100` | integer `20..200` | LAN guest client | Delay between reconnect attempts. |
 | `lan.clientReconnect.maxDurationTicks` | `1800` | integer `200..7200` | LAN guest client | Maximum reconnect attempt window. |
-| `updateCheck.enabled` | `true` | `true` or `false` | client and server | Check for a newer MineBackup-Mod release. |
+| `updateCheck.enabled` | `true` | `true` or `false` | client | Check for a newer MineBackup-Mod release on client startup. |
 | `dedicatedRestore.mode` | `SIDECAR` | `SIDECAR` or `DISABLED` | dedicated server | Enable safe restore handoff to the bundled restart sidecar. |
 | `dedicatedRestore.restartScript` | empty | path string | dedicated server | Explicit restart script. Empty uses automatic discovery in the server working directory. |
 | `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | integer `1..60` | dedicated server | Time allowed for the sidecar to subscribe before shutdown. |
@@ -124,8 +144,8 @@ moderator permission (`OP` level 2) as a compatibility fallback.
 | Permission atom | Commands |
 |---|---|
 | `minebackup:command/backup` | `/mb save`, `/mb backup` |
-| `minebackup:command/restore` | `/mb restore`, `/mb confirm`, `/mb stop` |
-| `minebackup:command/browse` | `/mb list configs`, `/mb list folders`, `/mb list backups` |
+| `minebackup:command/restore` | `/mb checkout <branch>`, `/mb restore`, `/mb confirm`, `/mb stop` |
+| `minebackup:command/browse` | `/mb checkout`, `/mb list configs`, `/mb list folders`, `/mb list backups` |
 | `minebackup:command/target_backup` | `/mb target backup` |
 | `minebackup:command/target_restore` | `/mb target restore` |
 | `minebackup:command/automation` | `/mb auto start`, `/mb auto stop`, `/mb auto status` |
@@ -160,3 +180,5 @@ name before loading.
 - Start automation in world A, open world B and verify it remains off, then reopen A and verify its plan returns.
 - Exercise both `BACKUP` and `REMIND`, including reminders with no players online.
 - Complete a manual backup and verify `/mb auto status` shows a newly calculated next run.
+
+Use `/mb checkout` to list branches in the current world source. Use `/mb checkout <branch name>` to preview and confirm a switch. Unbacked changes are saved to an independent safety snapshot. Dedicated servers use the configured restore Sidecar and restart script.

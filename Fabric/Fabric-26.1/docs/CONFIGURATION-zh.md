@@ -5,13 +5,33 @@ MineBackup/FolderRewind 桌面程序拥有独立配置。
 
 3.4.1 新增的入服状态通知设置也适用于其他全部维护中的模组目标；各目标保留自己的权限模型。
 
+## 游戏内设置
+
+在世界内输入 `/mbconfig`，或在控制设置中绑定“打开 MineBackup 设置”。在标题页可通过 Mod Menu 的模组列表进入设置。未安装 Mod Menu 时，选择「选项 → MineBackup 设置」。
+
+点击页签可直接切换常规、还原、局域网和高级设置。常规页提供「联动状态」和「当前世界自动化」入口。控件提示会说明作用域和生效时机。“本页默认值”修改草稿，“保存”提交所有已编辑的全局分类。“当前世界自动化”有独立的保存与取消按钮，返回时会保留全局草稿。主菜单可调整本机未来世界的设置。进入自己的世界后可编辑世界计划；加入他人 LAN 或远程服时可编辑自己的客户端偏好，有权限的玩家仍可使用服务器指令。
+
+读取全局文件失败时请恢复文件访问权限，再点击“重新读取”。如有冲突，逐项比较当前值和输入值，确认后保存。正常情况下“重新读取”获取已加载的快照。更新检查在下次启动客户端时生效；还原倒计时在该次请求开始时确定。重开 LAN 和客户端重连的计时参数在各自会话开始时读取，关闭自动重连会停止后续尝试。总时限早于首次尝试时，界面会显示提示。
+
+## 当前世界的备份项目
+
+「常规 → 联动状态」读取当前服务器的备份项目。单机房主、LAN 房主及有权限的远程管理员都可以选择；配置页中的操作只调整项目。控制台和旧客户端可通过命令管理。编辑需要浏览和目标还原权限，与 `/mb status select` 一致。
+
+| 命令 | 作用 |
+| --- | --- |
+| `/mb status select <候选键>` | 为本次世界会话选择项目，下次打开世界仍遵循原来的固定设置。 |
+| `/mb status fix <候选键>` | 长期固定该项目，供手动、定时和附属备份使用。 |
+| `/mb status ask` | 解除固定，多个项目匹配时恢复询问。 |
+
+默认在多个项目匹配时，于每次打开世界后的首次手动备份询问。聊天选项有效两分钟，点选后沿用原备注；取消、换世界或发起人断线会使选项失效。仅有备份权限的玩家请管理员选择后重新执行。后台请求立即结束，定时计划按原间隔继续。旧偏好作为“上次使用”显示。专服按服务端世界会话计算，玩家重连会继续沿用该会话的选择。
+
 ## 文件位置与加载时机
 
 - 全局配置：`config/minebackup.properties`。
 - 世界自动化：`config/minebackup/worlds/<SHA-256>.properties`。
 - 专服还原状态与辅助文件：`config/minebackup/restart/`。
 
-Minecraft 服务端启动时加载全局配置和当前世界配置；单机打开存档时也会启动集成服务端。
+客户端初始化时读取全局配置。Minecraft 服务端启动时加载全局配置和当前世界配置；单机打开存档时也会启动集成服务端。
 手动修改全局文件后需要重启服务端或重新打开存档。`/mb auto start` 和
 `/mb auto stop` 会立即写入并应用世界配置。
 
@@ -32,7 +52,7 @@ MineBackup 加载时会把已知全局配置重写成标准形式，因此不要
 | `lan.clientReconnect.initialDelayTicks` | `200` | 整数 `40..600` | LAN 客户端 | 首次重连前的等待 tick 数。 |
 | `lan.clientReconnect.retryIntervalTicks` | `100` | 整数 `20..200` | LAN 客户端 | 重连尝试间隔。 |
 | `lan.clientReconnect.maxDurationTicks` | `1800` | 整数 `200..7200` | LAN 客户端 | 自动重连的最长尝试时间。 |
-| `updateCheck.enabled` | `true` | `true` 或 `false` | 客户端和服务端 | 检查 MineBackup-Mod 新版本。 |
+| `updateCheck.enabled` | `true` | `true` 或 `false` | 客户端 | 启动客户端时检查 MineBackup-Mod 新版本。 |
 | `dedicatedRestore.mode` | `SIDECAR` | `SIDECAR` 或 `DISABLED` | 专用服务端 | 启用内置 Sidecar 的安全还原交接。 |
 | `dedicatedRestore.restartScript` | 空 | 路径字符串 | 专用服务端 | 明确指定重启脚本；留空时从服务端工作目录自动查找。 |
 | `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | 整数 `1..60` | 专用服务端 | 停服前等待 Sidecar 成功订阅的时间。 |
@@ -86,7 +106,7 @@ automation.joinStatusNotification.mode=ALWAYS
 |---|---|---|
 | `world.identity` | 标准化的相对或绝对世界路径 | 自动生成的身份，不应手改。 |
 | `world.displayName` | 世界名称 | 仅用于诊断显示，不参与身份判断。 |
-| `automation.mode` | `OFF`、`BACKUP` 或 `REMIND` | 建议通过 `/mb auto` 修改。 |
+| `automation.mode` | `OFF`、`BACKUP` 或 `REMIND` | 可通过世界自动化页或 `/mb auto` 修改。 |
 | `automation.intervalMinutes` | 整数 `1..525600` | 仅在 `BACKUP` 或 `REMIND` 时存在。 |
 
 游戏目录内的世界使用标准化相对路径，因此整体移动实例仍能保留计划；外部世界使用真实绝对路径。
@@ -108,8 +128,8 @@ Fabric 26.1 使用 Minecraft 原生权限 Atom。集成服务端的存档房主�
 | 权限节点 | 对应指令 |
 |---|---|
 | `minebackup:command/backup` | `/mb save`、`/mb backup` |
-| `minebackup:command/restore` | `/mb restore`、`/mb confirm`、`/mb stop` |
-| `minebackup:command/browse` | `/mb list configs`、`/mb list folders`、`/mb list backups` |
+| `minebackup:command/restore` | `/mb checkout <branch>`, `/mb restore`、`/mb confirm`、`/mb stop` |
+| `minebackup:command/browse` | `/mb checkout`, `/mb list configs`、`/mb list folders`、`/mb list backups` |
 | `minebackup:command/target_backup` | `/mb target backup` |
 | `minebackup:command/target_restore` | `/mb target restore` |
 | `minebackup:command/automation` | `/mb auto start`、`/mb auto stop`、`/mb auto status` |
@@ -139,3 +159,5 @@ MineBackup 不内置玩家角色表或 ACL 编辑器，权限管理仍由服务�
 - 在世界 A 启动计划，打开世界 B 确认其默认关闭，再重开 A 确认计划恢复。
 - 分别验证 `BACKUP`、`REMIND` 和无人在线时的提醒行为。
 - 手动完成一次备份后，用 `/mb auto status` 确认下次时间已重新计算。
+
+`/mb checkout` 显示当前世界的分支。`/mb checkout <分支名>` 预览并确认切换。操作说明和复测步骤见[分支切换人工验收](BRANCH-CHECKOUT-zh.md)。

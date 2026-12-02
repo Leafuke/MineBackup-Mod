@@ -78,3 +78,5 @@ replay_*.log
 /Time-Machine/
 /.agents/
 /.claude/
+
+AGENTS.md
