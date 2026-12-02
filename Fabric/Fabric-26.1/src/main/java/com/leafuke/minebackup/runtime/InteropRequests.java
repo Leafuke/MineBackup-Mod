@@ -28,6 +28,21 @@ public final class InteropRequests implements KnotLinkGateway {
         return client;
     }
 
+    public OperationFailure unavailableBackup() {
+        String reason = client.status().code();
+        if (reason.equals("connected") || reason.equals("online")) reason = "signal_disconnected";
+        var code = switch (reason) {
+            case "offline", "backend_offline" -> OperationFailure.Code.BACKEND_OFFLINE;
+            case "relay_unreachable" -> OperationFailure.Code.KNOTLINK_UNREACHABLE;
+            case "response_timeout" -> OperationFailure.Code.RESPONSE_TIMEOUT;
+            case "target_selection_required" -> OperationFailure.Code.TARGET_SELECTION_REQUIRED;
+            case "target_unverified", "target_ambiguous", "storage_conflict", "duplicate_domain",
+                    "preferred_unavailable", "target_not_found", "recovery_required" -> OperationFailure.Code.BACKEND_REJECTED;
+            default -> OperationFailure.Code.CONNECTION_CLOSED;
+        };
+        return new OperationFailure(code, reason);
+    }
+
     public CompletableFuture<KnotLinkResponse> query(KnotLinkRequest request) {
         var b = client.binding();
         if (b == null) return CompletableFuture.completedFuture(error(client.status().code()));
@@ -174,8 +189,8 @@ public final class InteropRequests implements KnotLinkGateway {
     public CompletableFuture<String> latest(String target) {
         var b = client.binding();
         if (b == null)
-            return CompletableFuture.failedFuture(new InteropWire.Rejection("stale_binding"));
-        return client.catalog(
+            return CompletableFuture.failedFuture(new InteropWire.Rejection(unavailableBackup().message()));
+        return client.catalog(b,
                         "latest",
                         object("targetRef", target == null ? b.choice().target() : target))
                 .thenApply(rows -> rows.get(0).getAsJsonObject().get("backupRef").getAsString());

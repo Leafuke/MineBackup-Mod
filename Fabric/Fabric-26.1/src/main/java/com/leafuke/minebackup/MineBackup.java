@@ -2,6 +2,10 @@ package com.leafuke.minebackup;
 
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
 import com.leafuke.minebackup.api.v2.MineBackupApi;
+import com.leafuke.minebackup.api.v2.BackupRequest;
+import com.leafuke.minebackup.api.v2.BackupResult;
+import com.leafuke.minebackup.api.v2.OperationHandle;
+import com.leafuke.minebackup.interop.InteropClient;
 import com.leafuke.minebackup.command.Command;
 import com.leafuke.minebackup.runtime.AutoBackupUpdateResult;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
@@ -35,6 +39,7 @@ public final class MineBackup implements ModInitializer {
     public void onInitialize() {
         CommandRegistrationCallback.EVENT.register(
                 (dispatcher, registryAccess, environment) -> Command.register(dispatcher));
+        Command.registerTicketCleanup();
         RUNTIME.registerEvents();
         LOGGER.info("MineBackup {} initialized with Minecraft interop v3.", ModInfo.version());
     }
@@ -55,6 +60,10 @@ public final class MineBackup implements ModInitializer {
 
     public static WorldAutomationEdit editAutomation(ServerPlayer player, WorldAutomationEdit base, Settings target) {
         return RUNTIME.editAutomation(player, base, target);
+    }
+
+    public static OperationHandle<BackupResult> backupSelected(BackupRequest request, InteropClient.Binding binding) {
+        return RUNTIME.backupSelected(request, binding);
     }
 
     public static MineBackupApi api() {

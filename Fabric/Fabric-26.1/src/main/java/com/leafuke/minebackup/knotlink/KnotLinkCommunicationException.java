@@ -27,7 +27,11 @@ public final class KnotLinkCommunicationException extends IOException {
             if (cause instanceof com.leafuke.minebackup.interop.InteropWire.Rejection r) {
                 var code =
                         switch (r.code()) {
-                            case "backend_offline" -> OperationFailure.Code.BACKEND_OFFLINE;
+                            case "offline", "backend_offline" -> OperationFailure.Code.BACKEND_OFFLINE;
+                            case "relay_unreachable" -> OperationFailure.Code.KNOTLINK_UNREACHABLE;
+                            case "response_timeout" -> OperationFailure.Code.RESPONSE_TIMEOUT;
+                            case "signal_disconnected" -> OperationFailure.Code.CONNECTION_CLOSED;
+                            case "target_selection_required" -> OperationFailure.Code.TARGET_SELECTION_REQUIRED;
                             case "busy" -> OperationFailure.Code.BUSY;
                             case "unsupported_option", "protocol_mismatch" ->
                                     OperationFailure.Code.UNSUPPORTED;

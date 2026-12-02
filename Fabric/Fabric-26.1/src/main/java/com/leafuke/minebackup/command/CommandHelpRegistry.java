@@ -30,6 +30,8 @@ public final class CommandHelpRegistry {
             entry(CommandCapability.BROWSE, "status", "", "minebackup.help.summary.status", "/mb status"),
             entry(CommandCapability.TARGET_RESTORE, "status select", "<choice>", "minebackup.help.summary.status_select",
                     "/mb status select <choice>"),
+            entry(CommandCapability.TARGET_RESTORE, "status fix", "<choice>", "minebackup.help.summary.status_fix", "/mb status fix <choice>"),
+            entry(CommandCapability.TARGET_RESTORE, "status ask", "", "minebackup.help.summary.status_ask", "/mb status ask"),
             entry(CommandCapability.BROWSE, "list configs", "", "minebackup.help.summary.list_configs", "/mb list configs"),
             entry(CommandCapability.BROWSE, "list folders", "<config_id>", "minebackup.help.summary.list_folders",
                     "/mb list folders d34ab6e8"),
@@ -118,7 +120,7 @@ public final class CommandHelpRegistry {
 
     private static boolean visible(HelpEntry entry, Predicate<CommandCapability> allowed) {
         return allowed.test(entry.capability())
-                && (!entry.path().equals("status select") || allowed.test(CommandCapability.BROWSE));
+                && (!entry.path().startsWith("status ") || allowed.test(CommandCapability.BROWSE));
     }
 
     private static HelpEntry entry(

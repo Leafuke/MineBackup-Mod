@@ -155,6 +155,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     {
         operations.bindLifecycle(link::signalConnected, (token, p, f, done) -> done.run());
         operations.useInterop(knotLink);
+        link.checkOperationBusy(operations::isBusy);
     }
 
     private final AutoBackupScheduler automaticBackups =
@@ -797,7 +798,11 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
 
     @Override
     public OperationHandle<BackupResult> backupCurrent(BackupRequest request) {
-        OperationHandle<BackupResult> handle = operations.backupCurrent(request);
+        return backupSelected(request, null);
+    }
+
+    public OperationHandle<BackupResult> backupSelected(BackupRequest request, InteropClient.Binding expected) {
+        OperationHandle<BackupResult> handle = operations.startBackup(request, false, expected);
         rememberLocal(handle);
         automaticBackups.observeExternalBackup(handle);
         return handle;

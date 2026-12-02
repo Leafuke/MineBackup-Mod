@@ -48,6 +48,10 @@ class InteropClientTest {
         throw new AssertionError("No steps expected");
     };
     private InteropClient client(InteropClient.Transport transport) throws Exception {
+        return client("minebackup", transport);
+    }
+
+    private InteropClient client(String product, InteropClient.Transport transport) throws Exception {
         Path endpoints = Files.createDirectory(temp.resolve("endpoints"));
         InteropFiles.writeObject(
                 endpoints.resolve(instance + ".json"),
@@ -57,7 +61,7 @@ class InteropClientTest {
                         "protocolMajor",
                         3,
                         "product",
-                        "minebackup",
+                        product,
                         "instanceId",
                         instance,
                         "domainId",
@@ -159,6 +163,216 @@ class InteropClientTest {
                 }
             default:
                 throw new AssertionError(type);
+        }
+    }
+
+    @Test
+    void duplicateProjectsRequireSessionChoiceAndNeverSubmitDuringSelection() throws Exception {
+        var names = new AtomicReference<>(java.util.List.of("A"));
+        var events = new CopyOnWriteArrayList<String>();
+        var failLeave = new AtomicBoolean();
+        var busy = new AtomicBoolean();
+        try (var link = client((inst, type, body, timeout) -> {
+            if (type.equals("match")) {
+                var matches = new JsonArray();
+                for (String name : names.get()) matches.add(object("targetRef", name, "scope", "world", "label", name));
+                var reply = object();
+                reply.add("targets", matches);
+                return reply;
+            }
+            if (type.equals("bind")) {
+                events.add("bind:" + string(body, "targetRef"));
+                return object("bindingId", binding, "targetRef", string(body, "targetRef"));
+            }
+            if (type.equals("leave")) {
+                events.add("leave");
+                if (failLeave.get()) throw new TimeoutException();
+            }
+            return business(inst, type, body, timeout);
+        })) {
+            link.checkOperationBusy(busy::get);
+            var path = Files.createDirectory(temp.resolve("world"));
+            link.enter(path, false);
+            assertEquals("connected", link.refresh().get().code());
+            String a = link.binding().choice().key();
+            assertFalse(link.preference().fixed());
+            names.set(java.util.List.of("A", "B"));
+            assertEquals("target_selection_required", link.refresh().get().code());
+            assertNull(link.binding());
+            assertEquals(com.leafuke.minebackup.api.v2.OperationFailure.Code.TARGET_SELECTION_REQUIRED,
+                    new com.leafuke.minebackup.runtime.InteropRequests(link).unavailableBackup().code());
+            var b = link.status().choices().get(1);
+            assertEquals("permission_denied", link.choose(link.world(), InteropClient.Selection.SESSION, b.key(), () -> false).get().code());
+            assertEquals("stale_ref", link.choose(link.world(), InteropClient.Selection.SESSION, b.key(), "container", () -> true).get().code());
+            assertEquals("connected", link.select(b.key()).get().code());
+            assertEquals(b.key(), link.binding().choice().key());
+            busy.set(true);
+            assertEquals("busy", link.select(a).get().code());
+            busy.set(false);
+            failLeave.set(true);
+            int binds = java.util.Collections.frequency(events, "bind:A");
+            assertEquals("release_unconfirmed", link.select(a).get().code());
+            assertNull(link.binding());
+            assertEquals(binds, java.util.Collections.frequency(events, "bind:A"));
+            failLeave.set(false);
+            assertEquals("connected", link.choose(link.world(), InteropClient.Selection.FIX, a).get().code());
+            assertEquals(java.util.List.of("leave", "bind:A"), events.subList(events.size()-2, events.size()));
+            assertEquals("connected", link.select(b.key()).get().code());
+            assertEquals(a, link.preference().pinned());
+            assertEquals(b.key(), link.preference().last());
+            var previous = link.world();
+            link.enter(path, false);
+            assertEquals("connected", link.refresh().get().code());
+            assertTrue(link.preference().fixed());
+            assertEquals(a, link.binding().choice().key());
+            assertEquals("stale_binding", link.choose(previous, InteropClient.Selection.SESSION, b.key()).get().code());
+            names.set(java.util.List.of("B"));
+            assertEquals("preferred_unavailable", link.refresh().get().code());
+            assertNull(link.binding());
+            names.set(java.util.List.of("A", "B"));
+            assertEquals("target_selection_required", link.choose(link.world(), InteropClient.Selection.ASK, "").get().code());
+            assertEquals("connected", link.select(b.key()).get().code());
+            link.enter(path, false);
+            assertEquals("target_selection_required", link.refresh().get().code());
+            assertFalse(link.preference().fixed());
+            assertEquals(b.key(), link.preference().last());
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
+    void restartProofCanOnlyConfirmItsOriginalProjectAndDoesNotSelectItForBackups() throws Exception {
+        var world = Files.createDirectory(temp.resolve("world"));
+        UUID handoff = UUID.randomUUID();
+        Path directory = Files.createDirectories(temp.resolve("restart/v3").resolve(handoff.toString()));
+        InteropFiles.writeObject(directory.resolve("launch.json"), object("handoffId", handoff));
+        InteropFiles.writeObject(directory.resolve("committed.json"), object("handoffId", handoff));
+        InteropFiles.writeObject(directory.resolve("handoff.json"), object("handoffId", handoff, "domainId", domain,
+                "world", world.toString(), "targetRef", "other"));
+        var confirmed = new AtomicBoolean();
+        var seen = new AtomicInteger();
+        try (var link = client((inst, type, body, timeout) -> {
+            if (type.equals("match")) {
+                var reply = business(inst, type, body, timeout);
+                reply.getAsJsonArray("targets").add(object("targetRef", "other", "label", "Other", "scope", "world"));
+                return reply;
+            }
+            if (type.equals("bind")) {
+                assertEquals("other", string(body, "targetRef"));
+                assertEquals(handoff, uuid(body, "handoffId"));
+                seen.incrementAndGet();
+                return object("bindingId", binding, "targetRef", "other", "handoffId", confirmed.get() ? handoff : UUID.randomUUID());
+            }
+            return business(inst, type, body, timeout);
+        })) {
+            link.enter(world, true);
+            assertEquals("recovery_required", link.refresh().get().code());
+            assertNull(link.binding());
+            assertFalse(Files.exists(directory.resolve("bound.json")));
+            confirmed.set(true);
+            link.refresh().get();
+            assertTrue(Files.isRegularFile(directory.resolve("bound.json")));
+            assertEquals("target_selection_required", link.refresh().get().code());
+            assertNull(link.binding());
+            assertTrue(seen.get() >= 2);
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
+    void olderFolderRewindLabelsAreResolvedByConfigIdEvenWhenProjectsHaveIdenticalNames() throws Exception {
+        var lookups = new CopyOnWriteArrayList<String>();
+        try (var link = client("folderrewind", (inst, type, body, timeout) -> {
+            if (type.equals("hello")) {
+                var hello = business(inst, type, body, timeout);
+                hello.addProperty("product", "folderrewind");
+                return hello;
+            }
+            if (type.equals("match")) {
+                var targets = new JsonArray();
+                targets.add(object("targetRef", "one/world", "scope", "world", "label", "Survival"));
+                targets.add(object("targetRef", "two/world", "scope", "world", "label", "Survival"));
+                var response = object();
+                response.add("targets", targets);
+                return response;
+            }
+            if (type.equals("catalog")) {
+                assertEquals("config", string(body, "view"));
+                String config = string(body, "configRef");
+                lookups.add(config);
+                return object("configRef", config, "label", "Daily");
+            }
+            return business(inst, type, body, timeout);
+        })) {
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            var status = link.refresh().get();
+            assertEquals("target_selection_required", status.code());
+            assertTrue(lookups.containsAll(java.util.List.of("one", "two")));
+            assertTrue(status.choices().stream().allMatch(c -> c.label().contains("Daily / Survival")));
+            assertNotEquals(status.choices().get(0).label(), status.choices().get(1).label());
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
+    void preservesConnectionDiagnosticsWhenTheCurrentBackendStops() throws Exception {
+        var problem = new AtomicReference<>("");
+        try (var link = client((inst, type, body, timeout) -> {
+            if (!problem.get().isEmpty()) {
+                if (problem.get().equals("relay_unreachable")) throw new java.net.ConnectException();
+                throw new Rejection(problem.get());
+            }
+            return business(inst, type, body, timeout);
+        })) {
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            assertEquals("connected", link.refresh().get(5, TimeUnit.SECONDS).code());
+            var requests = new com.leafuke.minebackup.runtime.InteropRequests(link);
+            problem.set("backend_offline");
+            assertEquals("backend_offline", link.refresh().get(5, TimeUnit.SECONDS).code());
+            assertNull(link.binding());
+            assertEquals(com.leafuke.minebackup.api.v2.OperationFailure.Code.BACKEND_OFFLINE,
+                    requests.unavailableBackup().code());
+            var latest = assertThrows(ExecutionException.class, () -> requests.latest(null).get(5, TimeUnit.SECONDS));
+            assertEquals("backend_offline", ((Rejection) latest.getCause()).code());
+
+            problem.set("");
+            assertEquals("connected", link.refresh().get(5, TimeUnit.SECONDS).code());
+            String selected = link.binding().choice().key();
+            assertEquals("connected", link.choose(link.world(), InteropClient.Selection.FIX, selected)
+                    .get(5, TimeUnit.SECONDS).code());
+            problem.set("relay_unreachable");
+            assertEquals("relay_unreachable", link.refresh().get(5, TimeUnit.SECONDS).code());
+            assertNull(link.binding());
+            assertEquals(selected, link.preference().pinned());
+            assertEquals(com.leafuke.minebackup.api.v2.OperationFailure.Code.KNOTLINK_UNREACHABLE,
+                    requests.unavailableBackup().code());
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
+    void legacyChoiceIsHistoryOnlyAndAnUnverifiedScanCannotSelect() throws Exception {
+        var complete = new AtomicBoolean(true);
+        try (var link = client((inst, type, body, timeout) -> {
+            if (!type.equals("match")) return business(inst, type, body, timeout);
+            if (!complete.get()) throw new InteropWire.Rejection("target_unverified");
+            var reply = business(inst, type, body, timeout);
+            reply.getAsJsonArray("targets").add(object("targetRef", "other", "scope", "world", "label", "Other"));
+            return reply;
+        })) {
+            var path = Files.createDirectory(temp.resolve("world"));
+            String old = "minebackup/" + domain + "/target";
+            var file = temp.resolve("state/bindings").resolve(UUID.nameUUIDFromBytes(
+                    path.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".json");
+            InteropFiles.writeObject(file, object("choice", old));
+            link.enter(path, false);
+            assertEquals("target_selection_required", link.refresh().get().code());
+            assertEquals(old, link.preference().last());
+            assertNull(link.binding());
+            complete.set(false);
+            assertEquals("target_unverified", link.select(old).get().code());
+            assertNull(link.binding());
+            assertEquals(0, writes.get());
         }
     }
 

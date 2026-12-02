@@ -28,6 +28,10 @@ public final class InteropClient implements AutoCloseable {
         public Choice(Endpoint endpoint, String target, String scope, String label, Set<String> capabilities) {
             this(endpoint, target, scope, label, capabilities, "");
         }
+        public String display() {
+            return endpoint.display() + " · " + label;
+        }
+
         public String key() {
             return endpoint.choice() + "/" + target;
         }
@@ -98,7 +102,31 @@ public final class InteropClient implements AutoCloseable {
     private final ThreadPoolExecutor queries = workers(4, "query");
     private final ThreadPoolExecutor control = workers(2, "control");
     private final Map<UUID, Watch> watches = new ConcurrentHashMap<>();
-    private final AtomicBoolean discovering = new AtomicBoolean();
+    private CompletableFuture<Status> discovery;
+    private World discoveryWorld;
+    private Selection discoveryAction;
+    private volatile boolean routeVerified;
+    private volatile Choice sessionChoice;
+    private volatile Preference preference = Preference.empty();
+    private volatile Binding releasing;
+    private volatile boolean handoffPending;
+    private BooleanSupplier operationBusy = () -> false;
+
+    public record Preference(String last, String label, String pinned, String pinnedLabel, String pinnedScope) {
+        static Preference empty() { return new Preference("", "", "", "", ""); }
+        public boolean fixed() { return !pinned.isEmpty(); }
+
+        Preference remember(Choice choice, boolean pin) {
+            String display = choice.display();
+            return new Preference(choice.key(), display, pin ? choice.key() : pinned,
+                    pin || choice.key().equals(pinned) ? display : pinnedLabel, pin ? choice.scope() : pinnedScope);
+        }
+    }
+    public Preference preference() { return preference; }
+    public World world() { return world; }
+    public void checkOperationBusy(BooleanSupplier check) { operationBusy = check; }
+    public enum Selection { REFRESH, SESSION, FIX, ASK }
+
     private volatile World world;
     private volatile Binding binding;
     private volatile Status status = new Status("offline", "", List.of());
@@ -199,7 +227,7 @@ public final class InteropClient implements AutoCloseable {
     public boolean isCurrentWorld(World origin) { return origin == world; }
 
     public Binding binding() {
-        return binding;
+        return handoffPending || !routeVerified ? null : binding;
     }
 
     public boolean signalConnected() {
@@ -223,8 +251,13 @@ public final class InteropClient implements AutoCloseable {
         handoff = controlled;
         if (controlled) return;
         World previous = world;
+        sessionChoice = null;
+        routeVerified = false;
+        preference = Preference.empty();
+        handoffPending = false;
         world = null;
-        Binding old = binding;
+        Binding old = binding != null ? binding : releasing;
+        releasing = null;
         binding = null;
         detachSignal();
         status = new Status("offline", "", List.of());
@@ -252,59 +285,72 @@ public final class InteropClient implements AutoCloseable {
     }
 
     public CompletableFuture<Status> refresh() {
-        return refresh(null);
+        return choose(world, Selection.REFRESH, "");
     }
 
-    public CompletableFuture<Status> select(String choice) {
-        return refresh(Objects.requireNonNull(choice));
+    public CompletableFuture<Status> select(String key) {
+        return choose(world, Selection.SESSION, key);
     }
 
-    private CompletableFuture<Status> refresh(String selected) {
-        World origin = world;
-        if (!discovering.compareAndSet(false, true))
-            return CompletableFuture.completedFuture(status);
-        if (selected != null
-                && binding != null
-                && !binding.choice().key().equals(selected)
-                && watches.values().stream()
-                        .anyMatch(
-                                w -> w.session.equals(binding.world().session()) && !w.detached)) {
-            discovering.set(false);
-            return CompletableFuture.completedFuture(
-                    setStatus("busy", binding.endpoint().display(), status.choices()));
+    public CompletableFuture<Status> choose(World origin, Selection action, String key) {
+        return choose(origin, action, key, () -> true);
+    }
+
+    public CompletableFuture<Status> choose(World origin, Selection action, String key, Callable<Boolean> authorized) {
+        return choose(origin, action, key, "", authorized);
+    }
+
+    public synchronized CompletableFuture<Status> choose(World origin, Selection action, String key, String scope,
+                                                         Callable<Boolean> authorized) {
+        if (world != origin || closed || (origin == null && action != Selection.REFRESH))
+            return CompletableFuture.completedFuture(new Status("stale_binding", "", List.of()));
+        if (handoff) return CompletableFuture.completedFuture(action == Selection.REFRESH
+                ? status : new Status("busy", "", status.choices()));
+        if (discovery != null && !discovery.isDone()) {
+            if (discoveryWorld != origin)
+                return discovery.handle((ignored, error) -> null).thenCompose(ignored -> choose(origin, action, key, scope, authorized));
+            if (action == Selection.REFRESH) return discovery;
+            if (discoveryAction == Selection.REFRESH)
+                return discovery.thenCompose(ignored -> choose(origin, action, key, scope, authorized));
+            return CompletableFuture.completedFuture(new Status("busy", "", status.choices()));
         }
-        return async(
-                        queries,
-                        () -> {
-                            try {
-                                return discover(origin, selected);
-                            } catch (Exception error) {
-                                if (world == origin) setStatus(code(error), "", List.of());
-                                return status;
-                            } finally {
-                                discovering.set(false);
-                            }
-                        })
-                .whenComplete(
-                        (v, e) -> {
-                            if (e != null) discovering.set(false);
-                        });
+        discoveryWorld = origin;
+        discoveryAction = action;
+        discovery = async(queries, () -> {
+            try {
+                return discover(origin, action, key, scope, authorized);
+            } catch (Exception error) {
+                synchronized (this) {
+                    if (world == origin) {
+                        routeVerified = false;
+                        if (releasing != null)
+                            return setStatus("release_unconfirmed", releasing.choice().display(), status.choices());
+                        return setStatus(code(error), "", List.of());
+                    }
+                }
+                return new Status("stale_binding", "", List.of());
+            }
+        });
+        return discovery;
     }
 
-    private Status discover(World origin, String selected) throws Exception {
+    private record Inventory(List<Choice> choices, String problem, String detail, boolean incomplete) {}
+
+    private Inventory scan(World origin) throws Exception {
         var candidates = new ArrayList<Choice>();
         var inventory = InteropFiles.scan(endpoints);
         var routes = inventory.endpoints();
         String problem = "offline", detail = "";
         boolean unverified = inventory.incomplete();
         if (unverified) problem = "unverified";
-        String saved = origin == null ? null : readPreference(origin);
-        var verifiedDomains = new java.util.HashSet<UUID>();
+        var legacyProjects = new HashMap<String, String>();
+        var verifiedDomains = new HashSet<UUID>();
         for (Endpoint endpoint : routes) {
+            int first = candidates.size();
             try {
                 var hello = hello(endpoint);
                 if (!verifiedDomains.add(endpoint.domain()))
-                    throw new Rejection("target_ambiguous");
+                    throw new Rejection("duplicate_domain");
                 String ready = string(hello, "minecraftInterop");
                 if (!ready.equals("ready")) {
                     problem =
@@ -324,16 +370,20 @@ public final class InteropClient implements AutoCloseable {
                 var matches = transport.call(endpoint.instance(), "match", worldBody(origin), 5000);
                 var caps = new HashSet<String>();
                 for (var c : hello.getAsJsonArray("capabilities")) caps.add(c.getAsString());
+                var refs = new HashSet<String>();
                 for (var item : matches.getAsJsonArray("targets")) {
                     var t = item.getAsJsonObject();
+                    if (!refs.add(string(t, "targetRef"))) throw new Rejection("target_ambiguous");
+                    if (!Set.of("world", "container").contains(string(t, "scope"))) throw new Rejection("target_unverified");
                     candidates.add(
                             new Choice(
                                     endpoint,
                                     string(t, "targetRef"),
                                     string(t, "scope"),
-                                    string(t, "label"),
+                                    targetLabel(endpoint, t, legacyProjects),
                                     Set.copyOf(caps), version));
                 }
+                distinguishLabels(candidates.subList(first, candidates.size()));
                 if (matches.getAsJsonArray("targets").isEmpty())
                     candidates.add(
                             new Choice(endpoint, "", "none", endpoint.label(), Set.copyOf(caps), version));
@@ -342,58 +392,129 @@ public final class InteropClient implements AutoCloseable {
                     detail = endpoint.display();
                 }
             } catch (Exception error) {
-                if (error instanceof Rejection failure
-                        && failure.code().equals("target_ambiguous")) {
-                    synchronized (this) {
-                        binding = null;
-                        detachSignal();
-                    }
-                    return setStatus("target_ambiguous", endpoint.display(), List.of());
-                }
+                candidates.subList(first, candidates.size()).clear();
                 unverified = true;
                 problem = code(error);
                 detail = endpoint.display();
+                if (Set.of("duplicate_domain", "target_ambiguous", "storage_conflict").contains(problem)) {
+                    candidates.clear();
+                    break;
+                }
             }
         }
         if (routes.isEmpty() && !unverified && legacyDiagnostics) problem = diagnoseLegacy();
-        if (world != origin || closed) return status;
+        return new Inventory(List.copyOf(candidates), problem, detail, unverified);
+    }
+
+    private Status discover(World origin, Selection action, String key, String scope, Callable<Boolean> authorized) throws Exception {
+        Inventory inventory = scan(origin);
+        List<Choice> candidates = inventory.choices();
+        String problem = inventory.problem(), detail = inventory.detail();
+        boolean unverified = inventory.incomplete();
+        Preference saved = origin == null ? Preference.empty() : readPreference(origin);
+        if (world != origin || closed) throw new Rejection("stale_binding");
         if (origin == null) {
             recover();
-            return setStatus(problem, detail, List.of());
+            return routeStatus(origin, problem, detail, List.of());
         }
-        String wanted = selected != null ? selected : saved;
-        List<Choice> matching =
-                wanted == null
-                        ? candidates.stream().filter(c -> !c.target().isEmpty()).toList()
-                        : candidates.stream().filter(c -> c.key().equals(wanted)).toList();
-        if (wanted == null && matching.isEmpty() && candidates.size() == 1) matching = candidates;
-        if (matching.size() != 1 || (unverified && wanted == null)) {
-            if (binding != null && binding.world() == origin) {
-                // An existing preference may only continue with the exact same verified endpoint.
-                synchronized (this) {
-                    binding = null;
-                    detachSignal();
+        if (!saved.last().isBlank() && saved.label().isBlank()) {
+            for (var candidate : candidates) {
+                if (candidate.key().equals(saved.last())) {
+                    saved = saved.remember(candidate, false);
+                    break;
                 }
             }
-            if (!candidates.isEmpty())
-                problem =
-                        matching.isEmpty() && wanted != null
-                                ? "preferred_unavailable"
-                                : "target_ambiguous";
+        }
+        synchronized (this) {
+            if (world != origin) throw new Rejection("stale_binding");
+            preference = saved;
+            if (unverified) routeVerified = false;
+        }
+        if (action != Selection.REFRESH && !authorized.call()) return new Status("permission_denied", "", List.of());
+        if (action != Selection.REFRESH && (handoff || handoffPending || operationBusy.getAsBoolean()
+                || watching(origin))) return new Status("busy", "", List.copyOf(candidates));
+        boolean explicit = action == Selection.SESSION || action == Selection.FIX;
+        Choice session = sessionChoice;
+        String wanted = explicit ? key : session == null ? null : session.key();
+        if (wanted == null && saved.fixed()) wanted = saved.pinned();
+        var exact = candidates.stream().filter(c -> !c.target().isEmpty()).toList();
+        HandoffProof restartProof = origin.environment().equals("dedicated")
+                ? HandoffProof.pending(state.resolveSibling("restart").resolve("v3"), origin.path()).orElse(null) : null;
+        if (restartProof != null) {
+            handoffPending = true;
+            if (action != Selection.REFRESH) return new Status("busy", "", List.copyOf(candidates));
+            var recoveryTarget = exact.stream().filter(restartProof::matches).toList();
+            if (recoveryTarget.size() != 1 || unverified) return routeStatus(origin, "recovery_required", "", List.of());
+            wanted = recoveryTarget.getFirst().key();
+        }
+        if (action == Selection.ASK) {
+            saved = new Preference(saved.last(), saved.label(), "", "", "");
+            synchronized (this) {
+                savePreference(origin, saved);
+                sessionChoice = null;
+            }
+            wanted = null;
+        }
+        final String requested = wanted;
+        List<Choice> matching = requested == null ? exact
+                : candidates.stream().filter(c -> c.key().equals(requested)).toList();
+        if (!explicit && requested != null && restartProof == null && matching.size() == 1) {
+            String expectedScope = session != null ? session.scope() : saved.pinnedScope();
+            if (!expectedScope.isEmpty() && !matching.getFirst().scope().equals(expectedScope)) matching = List.of();
+        }
+        if (wanted == null && exact.isEmpty() && candidates.size() == 1) matching = candidates;
+        if (matching.size() != 1 || unverified && wanted == null) {
+            if (explicit) return new Status(unverified ? problem : "stale_ref", detail, List.copyOf(candidates));
+            boolean connectionProblem = Set.of("offline", "backend_offline", "relay_unreachable", "response_timeout")
+                    .contains(problem);
+            if (candidates.isEmpty() && connectionProblem && releasing == null) {
+                // Preserve the old binding identity until its software can be reached again.
+                routeVerified = false;
+                return routeStatus(origin, problem, detail, candidates);
+            }
+            if (!unverified || wanted != null && matching.isEmpty() && connectionProblem) {
+                if (wanted != null) {
+                    problem = "preferred_unavailable";
+                    detail = wanted.equals(saved.pinned()) ? saved.pinnedLabel() : saved.label();
+                    if (detail.isBlank()) detail = wanted;
+                } else if (exact.size() > 1) problem = "target_selection_required";
+                else if (!candidates.isEmpty()) problem = "target_not_found";
+            }
+            routeVerified = false;
+            // Preserve the old instance identity for a later explicit switch or reconnect.
+            if ("preferred_unavailable".equals(problem)) return routeStatus(origin, problem, detail, candidates);
+            if (!releaseRoute(origin)) return new Status("busy", detail, List.copyOf(candidates));
+            handoffPending = false;
             recover();
-            return setStatus(problem, detail, List.copyOf(candidates));
+            return routeStatus(origin, problem, detail, List.copyOf(candidates));
         }
         Choice chosen = matching.getFirst();
+        if (explicit && !scope.isEmpty() && !chosen.scope().equals(scope))
+            return new Status("stale_ref", "", List.copyOf(candidates));
         Binding old = binding;
-        if (old != null
-                && old.world() == origin
-                && old.choice().equals(chosen)
-                && signalConnected()) {
+        if (explicit && chosen.target().isEmpty() && action == Selection.FIX)
+            return new Status("target_not_found", chosen.label(), List.copyOf(candidates));
+        boolean differentTarget = old != null && (!old.choice().key().equals(chosen.key())
+                || !old.choice().scope().equals(chosen.scope())
+                || old.choice().capabilities().contains("folderCopy") != chosen.capabilities().contains("folderCopy"));
+        if (releasing != null || differentTarget) {
+            if (!releaseRoute(origin)) return new Status("busy", detail, List.copyOf(candidates));
+        }
+        Preference nextPreference = saved.remember(chosen, action == Selection.FIX);
+        if (binding != null && binding.world() == origin && binding.choice().equals(chosen)
+                && signalConnected() && restartProof == null) {
+            synchronized (this) {
+                if (world != origin) throw new Rejection("stale_binding");
+                if (explicit) {
+                    savePreference(origin, nextPreference);
+                    sessionChoice = chosen;
+                }
+                handoffPending = false;
+                routeVerified = true;
+            }
             recover();
-            return setStatus(
-                    chosen.target().isEmpty() ? "target_not_found" : "connected",
-                    chosen.endpoint().display(),
-                    List.copyOf(candidates));
+            return routeStatus(origin, chosen.target().isEmpty() ? "target_not_found" : "connected",
+                    chosen.endpoint().display(), List.copyOf(candidates));
         }
         Subscription next =
                 subscribe.connect(
@@ -407,50 +528,46 @@ public final class InteropClient implements AutoCloseable {
                             }
                         });
         boolean adopted = false;
+        UUID id = null;
         try {
-            UUID id = null;
             if (!chosen.target().isEmpty()) {
                 var request = worldBody(origin);
                 request.addProperty("targetRef", chosen.target());
                 if (chosen.capabilities().contains("folderCopy")) request.addProperty("folderCopy", true);
-                var proof =
-                        origin.environment().equals("dedicated")
-                                ? HandoffProof.find(
-                                        state.resolveSibling("restart").resolve("v3"),
-                                        origin.path(),
-                                        chosen)
-                                : Optional.<HandoffProof>empty();
-                proof.ifPresent(p -> request.addProperty("handoffId", p.id().toString()));
+                if (restartProof != null) request.addProperty("handoffId", restartProof.id().toString());
                 var bound = transport.call(chosen.endpoint().instance(), "bind", request, 5000);
-                if (proof.isPresent()) {
-                    if (bound.has("handoffId")) proof.get().confirm(bound);
-                    else
-                        timer.schedule(
-                                () -> retryBind(origin, chosen, proof.get()), 2, TimeUnit.SECONDS);
-                }
                 if (!string(bound, "targetRef").equals(chosen.target()))
                     throw new IOException("stale_binding");
                 id = uuid(bound, "bindingId");
+                if (restartProof != null) restartProof.confirm(bound);
             }
             Binding live = new Binding(origin, chosen, id);
+            if (explicit && !authorized.call()) throw new Rejection("permission_denied");
             synchronized (this) {
-                if (world != origin || closed) return status;
+                if (world != origin || closed) throw new Rejection("stale_binding");
+                if (restartProof == null && (explicit || id != null) && !saved.equals(nextPreference))
+                    savePreference(origin, nextPreference);
+                if (explicit && restartProof == null) sessionChoice = chosen;
+                handoffPending = restartProof != null;
+                routeVerified = restartProof == null;
                 detachSignal();
                 subscriber = next;
                 binding = live;
                 adopted = true;
             }
-            if (selected != null || saved == null && live.id() != null)
-                writePreference(origin, chosen.key());
             if (live.id() != null) sync(live);
             recover();
             retrySeconds = 1;
-            return setStatus(
-                    chosen.target().isEmpty() ? "target_not_found" : "connected",
+            return routeStatus(origin,
+                    restartProof != null ? "recovery_required" : chosen.target().isEmpty() ? "target_not_found" : "connected",
                     chosen.endpoint().display(),
                     List.copyOf(candidates));
         } finally {
-            if (!adopted) next.close();
+            if (!adopted) {
+                next.close();
+                if (id != null) transport.call(chosen.endpoint().instance(), "leave",
+                        object("sessionId", origin.session(), "bindingId", id), 2000);
+            }
         }
     }
 
@@ -477,37 +594,6 @@ public final class InteropClient implements AutoCloseable {
         }
     }
 
-    private void retryBind(World origin, Choice selected, HandoffProof proof) {
-        Binding current = binding;
-        if (current == null || world != origin || !current.choice().equals(selected) || closed)
-            return;
-        async(
-                queries,
-                () -> {
-                    try {
-                        var request = worldBody(origin);
-                        request.addProperty("targetRef", selected.target());
-                        if (selected.capabilities().contains("folderCopy")) request.addProperty("folderCopy", true);
-                        request.addProperty("handoffId", proof.id().toString());
-                        var reply =
-                                transport.call(
-                                        selected.endpoint().instance(), "bind", request, 5000);
-                        if (!uuid(reply, "bindingId").equals(current.id())
-                                || !string(reply, "targetRef").equals(selected.target()))
-                            return null;
-                        proof.confirm(reply);
-                        if (!reply.has("handoffId"))
-                            timer.schedule(
-                                    () -> retryBind(origin, selected, proof), 30, TimeUnit.SECONDS);
-                    } catch (Exception ignored) {
-                        if (!closed)
-                            timer.schedule(
-                                    () -> retryBind(origin, selected, proof), 30, TimeUnit.SECONDS);
-                    }
-                    return null;
-                });
-    }
-
     private JsonObject hello(Endpoint endpoint) throws Exception {
         var h = transport.call(endpoint.instance(), "hello", object(), 5000);
         integer(h, "protocolMajor", 3, 3);
@@ -527,6 +613,10 @@ public final class InteropClient implements AutoCloseable {
                 w.environment());
     }
 
+    private synchronized Status routeStatus(World origin, String code, String detail, List<Choice> choices) {
+        return world == origin ? setStatus(code, detail, choices) : new Status("stale_binding", "", List.of());
+    }
+
     private Status setStatus(String code, String detail, List<Choice> choices) {
         return status = new Status(code, detail, List.copyOf(choices));
     }
@@ -541,13 +631,93 @@ public final class InteropClient implements AutoCloseable {
                                 + ".json");
     }
 
-    private String readPreference(World w) throws IOException {
+    private Preference readPreference(World w) throws IOException {
         Path file = preference(w);
-        return Files.exists(file) ? string(InteropFiles.readObject(file), "choice") : null;
+        if (!Files.exists(file)) return Preference.empty();
+        var json = InteropFiles.readObject(file);
+        String last = json.get("choice").getAsString();
+        return new Preference(last, json.has("label") ? json.get("label").getAsString() : "",
+                json.has("pinned") ? string(json, "pinned") : "",
+                json.has("pinnedLabel") ? json.get("pinnedLabel").getAsString() : "",
+                json.has("pinnedScope") ? json.get("pinnedScope").getAsString() : "");
     }
 
-    private void writePreference(World w, String key) throws IOException {
-        InteropFiles.writeObject(preference(w), object("choice", key));
+    private synchronized void savePreference(World origin, Preference value) throws IOException {
+        if (world != origin) throw new IOException("stale_binding");
+        var record = object("choice", value.last(), "label", value.label());
+        if (value.fixed()) {
+            record.addProperty("pinned", value.pinned());
+            record.addProperty("pinnedLabel", value.pinnedLabel());
+            record.addProperty("pinnedScope", value.pinnedScope());
+        }
+        InteropFiles.writeObject(preference(origin), record);
+        preference = value;
+    }
+
+    private static void distinguishLabels(List<Choice> choices) {
+        var labels = new HashMap<String, Integer>();
+        var refs = new HashMap<String, Integer>();
+        for (var c : choices) {
+            labels.merge(c.label(), 1, Integer::sum);
+            refs.merge(shortRef(c.target()), 1, Integer::sum);
+        }
+        choices.replaceAll(c -> {
+            if (labels.get(c.label()) == 1) return c;
+            String ref = shortRef(c.target());
+            String label = c.label() + " [" + (refs.get(ref) == 1 ? ref : c.target()) + "]";
+            return new Choice(c.endpoint(), c.target(), c.scope(), label, c.capabilities(), c.appVersion());
+        });
+    }
+
+    private static String shortRef(String target) {
+        return Arrays.stream(target.split("/")).map(part -> part.substring(0, Math.min(8, part.length())))
+                .collect(java.util.stream.Collectors.joining("/"));
+    }
+
+    private String targetLabel(Endpoint endpoint, JsonObject target, Map<String, String> cache) throws Exception {
+        String label = string(target, "label");
+        if (!endpoint.product().equals("folderrewind") || target.has("projectLabel")) return label;
+        String ref = string(target, "targetRef");
+        int slash = ref.lastIndexOf('/');
+        if (slash < 1) return label;
+        String config = ref.substring(0, slash);
+        String key = endpoint.choice() + "/" + config;
+        if (!cache.containsKey(key)) {
+            var result = transport.call(endpoint.instance(), "catalog", object("view", "config", "configRef", config), 5000);
+            if (!config.equals(string(result, "configRef"))) throw new Rejection("stale_ref");
+            cache.put(key, string(result, "label"));
+        }
+        return cache.get(key) + " / " + label;
+    }
+
+    private boolean watching(World origin) {
+        return watches.values().stream().anyMatch(w -> w.session.equals(origin.session()));
+    }
+
+    private boolean releaseRoute(World origin) throws Exception {
+        Binding old;
+        synchronized (this) {
+            if (world != origin || handoff) return false;
+            boolean wasVerified = routeVerified;
+            routeVerified = false;
+            if (operationBusy.getAsBoolean() || watching(origin)) {
+                routeVerified = wasVerified;
+                return false;
+            }
+            old = releasing != null ? releasing : binding;
+            if (old == null) return true;
+            releasing = old;
+            binding = null;
+            detachSignal();
+        }
+        // Keep the old identity until its idempotent leave is acknowledged.
+        if (old.id() != null)
+            transport.call(old.endpoint().instance(), "leave", object("sessionId", origin.session(), "bindingId", old.id()), 5000);
+        synchronized (this) {
+            if (world != origin) throw new Rejection("stale_binding");
+            if (releasing == old) releasing = null;
+        }
+        return true;
     }
 
     private static String code(Exception error) {
@@ -706,11 +876,14 @@ public final class InteropClient implements AutoCloseable {
     }
 
     public CompletableFuture<JsonArray> catalog(String view, JsonObject filters) {
-        Binding b = binding;
+        return catalog(binding, view, filters);
+    }
+
+    public CompletableFuture<JsonArray> catalog(Binding b, String view, JsonObject filters) {
         return async(
                 queries,
                 () -> {
-                    if (b == null) throw new Rejection("stale_binding");
+                    if (b == null || binding != b) throw new Rejection("stale_binding");
                     JsonObject req = filters.deepCopy();
                     req.addProperty("view", view);
                     var items = new JsonArray();
@@ -740,11 +913,14 @@ public final class InteropClient implements AutoCloseable {
 
     public CompletableFuture<JsonObject> submit(
             UUID id, String kind, String target, JsonObject options) {
-        Binding b = binding;
+        return submit(binding(), id, kind, target, options);
+    }
+
+    public CompletableFuture<JsonObject> submit(Binding b, UUID id, String kind, String target, JsonObject options) {
         return async(
                 queries,
                 () -> {
-                    if (b == null || world != b.world()) throw new Rejection("stale_binding");
+                    if (b == null || binding() != b || world != b.world()) throw new Rejection("stale_binding");
                     String targetRef = target == null ? b.choice().target() : target;
                     if (b.id() == null && (!options.has("explicitTarget") || targetRef.isBlank()))
                         throw new Rejection("stale_binding");
@@ -774,7 +950,8 @@ public final class InteropClient implements AutoCloseable {
                     if (b.id() != null) body.addProperty("bindingId", b.id().toString());
                     if (binding != b) throw new Rejection("stale_binding");
                     var w = new Watch(b.endpoint(), b.world().session(), id, kind, targetRef);
-                    synchronized (watches) {
+                    synchronized (this) {
+                        if (binding() != b || world != b.world() || releasing != null) throw new Rejection("stale_binding");
                         if (watches.containsKey(id) || Files.exists(pointer(id)))
                             throw new Rejection("request_conflict");
                         w.busy.set(true);
@@ -963,7 +1140,7 @@ public final class InteropClient implements AutoCloseable {
         }
         if (world != null
                 && !handoff
-                && (!signalConnected() || binding == null)
+                && (!signalConnected() || binding() == null)
                 && System.nanoTime() >= retryAt) {
             retryAt = System.nanoTime() + TimeUnit.SECONDS.toNanos(retrySeconds);
             retrySeconds = Math.min(30, retrySeconds * 2);

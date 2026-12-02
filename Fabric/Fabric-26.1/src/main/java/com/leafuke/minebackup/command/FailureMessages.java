@@ -3,31 +3,60 @@ package com.leafuke.minebackup.command;
 import com.leafuke.minebackup.api.v2.OperationFailure;
 import com.leafuke.minebackup.knotlink.KnotLinkCommunicationException;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 
+import java.net.URI;
 import java.util.Locale;
 import java.util.Optional;
 
 /** Technical details stay in the API and logs; chat uses stable localized explanations. */
 public final class FailureMessages {
+    public static final URI KNOTLINK_DOWNLOAD = URI.create("https://github.com/KnotLink-Protocol/KnotLinkService/releases");
+
     private FailureMessages() {}
 
     public static Component status(String code, String detail) {
         return switch (code) {
+            case "relay_unreachable" -> relayUnavailable().append(" ").append(knotLinkDownloadLabel()
+                    .withStyle(style -> style.withColor(ChatFormatting.AQUA).withUnderlined(true)
+                            .withClickEvent(new ClickEvent.OpenUrl(KNOTLINK_DOWNLOAD))
+                            .withHoverEvent(new HoverEvent.ShowText(Component.literal(KNOTLINK_DOWNLOAD.toString())))));
+            case "offline", "backend_offline" -> Component.translatableWithFallback("minebackup.interop." + code,
+                    "No backup software is connected. Start MineBackup or FolderRewind and enable the link.");
+            case "signal_disconnected" -> Component.translatableWithFallback("minebackup.interop.signal_disconnected",
+                    "The link was interrupted. Check that your backup software and KnotLink are running.");
             case "result_unknown", "recovery_required" -> detail.isBlank()
                     ? Component.translatable("minebackup.interop." + code + "_generic")
                     : Component.translatable("minebackup.interop." + code, detail);
+            case "preferred_unavailable" -> Component.translatable("minebackup.project.unavailable", detail);
+            case "release_unconfirmed" -> Component.translatable("minebackup.project.release_unconfirmed", detail);
+            case "target_selection_required", "storage_conflict", "duplicate_domain", "permission_denied" -> Component.translatable("minebackup.interop." + code);
             case "online", "connected", "target_not_found", "upgrade_plugin", "plugin_active", "plugin_missing",
                     "plugin_disabled", "plugin_unavailable", "plugin_notApplicable" ->
                     Component.translatable("minebackup.interop." + code, detail.isBlank()
                             ? Component.translatable("minebackup.message.backup_software") : Component.literal(detail));
-            case "offline", "busy", "stale_ref", "stale_binding", "wrong_instance", "target_ambiguous",
-                    "target_unverified", "world_in_use", "preferred_unavailable", "relay_unreachable",
-                    "backend_offline", "protocol_mismatch", "response_timeout", "unsupported_option",
+            case "busy", "stale_ref", "stale_binding", "wrong_instance", "target_ambiguous",
+                    "target_unverified", "world_in_use",
+                    "protocol_mismatch", "response_timeout", "unsupported_option",
                     "submission_expired", "cursor_expired", "step_expired", "request_conflict", "step_conflict",
                     "invalid_message" -> Component.translatable("minebackup.interop." + code);
             default -> Component.translatable("minebackup.interop.unverified");
         };
+    }
+
+    public static MutableComponent relayUnavailable() {
+        return Component.translatableWithFallback("minebackup.interop.relay_unreachable",
+                        "Cannot reach the local KnotLink service. Check that your backup software and KnotLink are running.")
+                .append("\n").append(Component.translatableWithFallback("minebackup.interop.relay_install",
+                        "On Windows, install it from FolderRewind Settings → Presets → Minecraft starter preset, or download it directly."));
+    }
+
+    public static MutableComponent knotLinkDownloadLabel() {
+        return Component.translatableWithFallback("minebackup.interop.relay_download", "[Download KnotLink]");
     }
 
     public static Component observation(com.leafuke.minebackup.interop.InteropClient.Observation observation) {
@@ -70,14 +99,17 @@ public final class FailureMessages {
     public static Component detail(OperationFailure failure, String operation) {
         String key = failure.message();
         return switch (key) {
+            case "offline", "backend_offline", "relay_unreachable", "signal_disconnected" -> status(key, "");
             case "result_unknown", "recovery_required" -> operation.isBlank()
                     ? Component.translatable("minebackup.interop." + key + "_generic")
                     : Component.translatable("minebackup.interop." + key, operation);
+            case "target_selection_required", "storage_conflict", "duplicate_domain", "preferred_unavailable", "permission_denied" ->
+                    Component.translatable("minebackup.interop." + key);
             case "target_not_found", "upgrade_plugin", "plugin_missing", "plugin_disabled",
                     "plugin_unavailable" -> Component.translatable("minebackup.interop." + key,
                             Component.translatable("minebackup.message.backup_software"));
             case "stale_ref", "stale_binding", "target_unverified", "target_ambiguous", "wrong_instance",
-                    "response_timeout", "protocol_mismatch", "backend_offline", "relay_unreachable",
+                    "response_timeout", "protocol_mismatch",
                     "unsupported_option", "busy", "world_in_use", "request_conflict", "submission_expired",
                     "cursor_expired", "step_expired", "step_conflict", "invalid_message" ->
                     Component.translatable("minebackup.interop." + key);
@@ -88,6 +120,7 @@ public final class FailureMessages {
     }
 
     public static Component message(OperationFailure.Code code) {
+        if (code == OperationFailure.Code.KNOTLINK_UNREACHABLE) return status("relay_unreachable", "");
         return Component.translatable("minebackup.message.failure." + code.name().toLowerCase(Locale.ROOT));
     }
 }

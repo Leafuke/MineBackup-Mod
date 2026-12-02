@@ -390,6 +390,11 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     BackupOperationHandle startBackup(BackupRequest request, boolean protect) {
+        return startBackup(request, protect, null);
+    }
+
+    BackupOperationHandle startBackup(BackupRequest request, boolean protect,
+            com.leafuke.minebackup.interop.InteropClient.Binding expected) {
         Objects.requireNonNull(request, "request");
         if (request.parameters().containsKey("protect")) throw new IllegalArgumentException("Use backupProtectedCurrent for protection");
         UUID requestId = UUID.randomUUID();
@@ -408,6 +413,15 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                         request,
                         OperationFailure.Code.BUSY,
                         "Another current-world operation is active");
+            }
+            var binding = interop == null ? null : interop.client().binding();
+            if (expected != null && binding != expected)
+                return rejectedBackup(request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+            if (binding != null && binding.id() == null)
+                return rejectedBackup(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
+            if (interop != null && binding == null) {
+                var failure = interop.unavailableBackup();
+                return rejectedBackup(request, failure.code(), failure.message());
             }
             if (!signalConnected.getAsBoolean()) return rejectedBackup(request,
                     OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
@@ -444,8 +458,19 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                         "Another current-world operation is active");
             }
 
-            if (!signalConnected.getAsBoolean()) return rejectedRestore(request,
-                    OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
+            if (interop != null) {
+                var binding = interop.client().binding();
+                if (binding != null && binding.id() == null) {
+                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
+                }
+                if (binding == null || !signalConnected.getAsBoolean()) {
+                    var failure = interop.unavailableBackup();
+                    return rejectedRestore(request, failure.code(), failure.message());
+                }
+            } else if (!signalConnected.getAsBoolean()) {
+                return rejectedRestore(request, OperationFailure.Code.CONNECTION_CLOSED,
+                        "KnotLink signal channel is not connected");
+            }
             seconds = request.executionPolicy() == RestoreExecutionPolicy.IMMEDIATE
                     ? 0
                     : request.countdownSeconds().orElseGet(() -> Math.clamp(configuredCountdownSeconds.getAsInt(), 0, 300));
@@ -468,10 +493,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                                     synchronized (this) {
                                         if (active != handle || handle.phase().isTerminal()) return;
                                         if (error != null) {
-                                            failRestore(
-                                                    handle,
-                                                    OperationFailure.Code.BACKEND_REJECTED,
-                                                    "stale_ref");
+                                            var failure = KnotLinkCommunicationException.failure(error);
+                                            failRestore(handle, failure.code(), failure.message());
                                             return;
                                         }
                                         handle.pinnedRef = ref;

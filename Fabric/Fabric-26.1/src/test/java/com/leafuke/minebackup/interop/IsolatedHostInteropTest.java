@@ -65,11 +65,26 @@ class IsolatedHostInteropTest {
                         }
                     })){
             link.enter(world,false);
+            String otherTarget = null;
+            if (Boolean.parseBoolean(System.getenv("MINEBACKUP_INTEROP_PROBE_MULTIPLE"))) {
+                var matches = link.refresh().get(15,TimeUnit.SECONDS);
+                assertEquals("target_selection_required", matches.code());
+                assertEquals(2, matches.choices().size());
+                assertNull(link.binding());
+                var primary = matches.choices().stream().filter(c -> c.label().contains("Native v2 isolated acceptance")).findFirst().orElseThrow();
+                otherTarget = matches.choices().stream().filter(c -> c.label().contains("Second project")).findFirst().orElseThrow().target();
+                assertEquals("connected", link.select(primary.key()).get(10,TimeUnit.SECONDS).code());
+                assertTrue(link.catalog("backups", object("targetRef", primary.target())).get(10,TimeUnit.SECONDS).isEmpty());
+            }
             for(int i=0;i<150&&link.binding()==null;i++)Thread.sleep(100);
             assertNotNull(link.binding(),()->link.status().toString());
             assertNotNull(link.binding().id());
             var first=execute(link,completed,"backup",object("comment","岩&*&矿"));
             assertEquals("created",string(first.result(),"effect"));
+            if (otherTarget != null) {
+                assertEquals(1, link.catalog("backups", object("targetRef", link.binding().choice().target())).get(10,TimeUnit.SECONDS).size());
+                assertTrue(link.catalog("backups", object("targetRef", otherTarget)).get(10,TimeUnit.SECONDS).isEmpty());
+            }
             var protectedResult=execute(link,completed,"backup",object("protect",true));
             assertTrue(bool(protectedResult.result(),"important"));
             assertTrue(bool(link.catalog("importance",object("targetRef",link.binding().choice().target(),

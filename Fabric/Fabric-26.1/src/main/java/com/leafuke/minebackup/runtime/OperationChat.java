@@ -110,8 +110,13 @@ final class OperationChat {
                 started = true;
                 if (restore) send(MessageSlot.RESTORE_PREPARING,
                         tr("minebackup.broadcast.restore.started", world), world, backup());
-                else send(MessageSlot.BACKUP_STARTED, tr(s.kind().equals("backupAll")
-                        ? "minebackup.broadcast.bulk.started" : "minebackup.broadcast.backup.started", world), world);
+                else {
+                    Component subject = manual && binding != null && binding.id() != null && target.equals(binding.choice().target())
+                            ? world.copy().append(" · " + binding.choice().display())
+                            : world;
+                    send(MessageSlot.BACKUP_STARTED, tr(s.kind().equals("backupAll")
+                            ? "minebackup.broadcast.bulk.started" : "minebackup.broadcast.backup.started", subject), world);
+                }
             }
             return;
         }

@@ -14,6 +14,8 @@ import com.leafuke.minebackup.api.v2.OperationPhase;
 import com.leafuke.minebackup.api.v2.RestoreRequest;
 import com.leafuke.minebackup.api.v2.RestoreResult;
 import com.leafuke.minebackup.config.Config;
+import com.leafuke.minebackup.interop.InteropClient;
+import com.leafuke.minebackup.interop.InteropClient.Selection;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkRequest;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkResponse;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
@@ -53,6 +55,12 @@ public final class Command {
                 .requires(CommandPermissions::hasAnyAccess)
                 .executes(context -> sendHelp(context.getSource()))
                 .then(statusCommand())
+                .then(Commands.literal("choose")
+                        .requires(Command::canChooseBackup)
+                        .then(Commands.argument("ticket", StringArgumentType.word())
+                                .then(Commands.argument("option", IntegerArgumentType.integer(0))
+                                        .executes(c -> chooseBackup(c.getSource(), StringArgumentType.getString(c, "ticket"),
+                                                IntegerArgumentType.getInteger(c, "option"))))))
                 .then(Commands.literal("help")
                         .executes(context -> sendHelp(context.getSource()))
                         .then(Commands.argument("command", StringArgumentType.greedyString())
@@ -103,16 +111,29 @@ public final class Command {
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> statusCommand() {
         return Commands.literal("status")
                 .requires(source -> CommandPermissions.canUse(source, CommandCapability.BROWSE))
-                .executes(context -> linkStatus(context.getSource(), null))
-                .then(Commands.literal("select")
-                        .requires(source -> CommandPermissions.canUse(source, CommandCapability.TARGET_RESTORE))
-                        .then(Commands.argument("choice", StringArgumentType.greedyString())
-                                .suggests((context, builder) -> {
-                                    MineBackup.knotLink().client().status().choices()
-                                            .forEach(choice -> builder.suggest(choice.key()));
-                                    return builder.buildFuture();
-                                })
-                                .executes(context -> linkStatus(context.getSource(), StringArgumentType.getString(context, "choice")))));
+                .executes(context -> linkStatus(context.getSource(), Selection.REFRESH, ""))
+                .then(selectionCommand("select", Selection.SESSION))
+                .then(selectionCommand("fix", Selection.FIX))
+                .then(Commands.literal("ask").requires(Command::canManageProjects)
+                        .executes(context -> linkStatus(context.getSource(), Selection.ASK, "")));
+    }
+
+    public static boolean canManageProjects(CommandSourceStack source) {
+        return CommandPermissions.canUse(source, CommandCapability.BROWSE)
+                && CommandPermissions.canUse(source, CommandCapability.TARGET_RESTORE);
+    }
+
+    private static boolean canChooseBackup(CommandSourceStack source) {
+        return canManageProjects(source) && CommandPermissions.canUse(source, CommandCapability.BACKUP);
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> selectionCommand(
+            String name, Selection action) {
+        return Commands.literal(name).requires(Command::canManageProjects)
+                .then(Commands.argument("choice", StringArgumentType.greedyString()).suggests((context, builder) -> {
+                    MineBackup.knotLink().client().status().choices().forEach(c -> builder.suggest(c.key()));
+                    return builder.buildFuture();
+                }).executes(c -> linkStatus(c.getSource(), action, StringArgumentType.getString(c, "choice"))));
     }
 
     private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> buildTargetCommands() {
@@ -221,8 +242,107 @@ public final class Command {
     }
 
     private static int executeBackupCurrent(CommandSourceStack source, String comment) {
-        OperationHandle<BackupResult> handle = MineBackup.api().backupCurrent(
-                BackupRequest.create(callerId(source), comment));
+        var link = MineBackup.knotLink().client();
+        var origin = link.world();
+        if (origin == null) return startBackup(source, comment, null);
+        tickets.discard(ticketOwner(source));
+        link.refresh().whenComplete((status, error) -> source.getServer().executeIfPossible(() -> {
+            if (!live(source, origin, false)) return;
+            if (error != null) { source.sendFailure(FailureMessages.message(error)); return; }
+            if ("target_selection_required".equals(status.code())) {
+                if (!canChooseBackup(currentSource(source))) {
+                    source.sendFailure(Component.translatable("minebackup.project.ask_admin"));
+                    return;
+                }
+                var choices = status.choices().stream().filter(c -> !c.target().isEmpty()).toList();
+                var ticket = tickets.offer(ticketOwner(source), origin, comment, choices, System.nanoTime());
+                source.sendSuccess(() -> Component.translatable("minebackup.project.prompt", choices.size()), false);
+                for (int i = 0; i < choices.size(); i++)
+                    choiceButton(source, ticket.id(), i + 1, projectName(choices.get(i)));
+                choiceButton(source, ticket.id(), 0, Component.translatable("gui.cancel"));
+            } else if ("connected".equals(status.code())) {
+                var expected = link.binding();
+                if (expected != null && expected.world() == origin) startBackup(source, comment, expected);
+                else source.sendFailure(FailureMessages.status("stale_binding", ""));
+            } else source.sendFailure(FailureMessages.status(status.code(), status.detail()));
+        }));
+        return 1;
+    }
+
+    private static final PendingProjectBackups tickets = new PendingProjectBackups();
+
+    static Object ticketOwner(CommandSourceStack source) {
+        if (source.getEntity() != null) return source.getEntity();
+        return List.of(source.getServer(), source.getTextName(), source.getLevel().dimension(), source.getPosition());
+    }
+
+    public static void registerTicketCleanup() {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server ->
+                tickets.prune(MineBackup.knotLink().client().world(), owner -> owner instanceof ServerPlayer player
+                        && server.getPlayerList().getPlayer(player.getUUID()) != player, System.nanoTime()));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> tickets.clear());
+    }
+
+    private static CommandSourceStack currentSource(CommandSourceStack source) {
+        return source.getPlayer() == null ? source : source.getPlayer().createCommandSourceStack();
+    }
+
+    private static boolean live(CommandSourceStack source, InteropClient.World origin, boolean manage) {
+        var player = source.getPlayer();
+        return MineBackup.knotLink().client().isCurrentWorld(origin)
+                && (player == null || source.getServer().getPlayerList().getPlayer(player.getUUID()) == player)
+                && CommandPermissions.canUse(currentSource(source), CommandCapability.BACKUP)
+                && (!manage || canManageProjects(currentSource(source)));
+    }
+
+    static java.util.concurrent.Callable<Boolean> projectAccess(CommandSourceStack source, InteropClient.World world,
+            boolean backup, long deadline) {
+        return () -> source.getServer().submit(() -> {
+            var player = source.getPlayer();
+            return MineBackup.knotLink().client().isCurrentWorld(world)
+                    && (player == null || source.getServer().getPlayerList().getPlayer(player.getUUID()) == player)
+                    && canManageProjects(currentSource(source))
+                    && (!backup || System.nanoTime() - deadline < 0
+                            && CommandPermissions.canUse(currentSource(source), CommandCapability.BACKUP));
+        }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    private static Component projectName(InteropClient.Choice choice) {
+        return Component.literal(choice.display() + " · ").append(Component.translatable("minebackup.project.scope." + choice.scope()));
+    }
+
+    private static void choiceButton(CommandSourceStack source, String ticket, int index, Component label) {
+        String command = "/mb choose " + ticket + " " + index;
+        source.sendSuccess(() -> source.getPlayer() == null ? label.copy().append("  " + command)
+                : label.copy().withStyle(s -> s.withClickEvent(new ClickEvent.RunCommand(command)).withUnderlined(true)), false);
+    }
+
+    private static int chooseBackup(CommandSourceStack source, String id, int option) {
+        var link = MineBackup.knotLink().client();
+        var ticket = tickets.take(ticketOwner(source), id, link.world(), option, System.nanoTime());
+        if (ticket == null || !live(source, ticket.world(), true)) {
+            source.sendFailure(Component.translatable("minebackup.project.expired"));
+            return 0;
+        }
+        if (option == 0) {
+            source.sendSuccess(() -> Component.translatable("minebackup.project.cancelled"), false);
+            return 1;
+        }
+        var chosen = ticket.choices().get(option - 1);
+        link.choose(ticket.world(), Selection.SESSION, chosen.key(), chosen.scope(), projectAccess(source, ticket.world(), true, ticket.deadline())).whenComplete((result, error) ->
+                source.getServer().executeIfPossible(() -> {
+                    if (!live(source, ticket.world(), true)) return;
+                    if (error != null) { source.sendFailure(FailureMessages.message(error)); return; }
+                    var bound = link.binding();
+                    if ("connected".equals(result.code()) && bound != null && bound.choice().key().equals(chosen.key())
+                            && !ticket.expired(System.nanoTime())) startBackup(source, ticket.comment(), bound);
+                    else source.sendFailure(FailureMessages.status(result.code().equals("connected") ? "stale_binding" : result.code(), result.detail()));
+                }));
+        return 1;
+    }
+
+    private static int startBackup(CommandSourceStack source, String comment, InteropClient.Binding expected) {
+        OperationHandle<BackupResult> handle = MineBackup.backupSelected(BackupRequest.create(callerId(source), comment), expected);
         observeBackup(source, handle);
         return handle.phase() == OperationPhase.REJECTED ? 0 : 1;
     }
@@ -634,9 +754,10 @@ public final class Command {
         });
     }
 
-    private static int linkStatus(CommandSourceStack source, String choice) {
+    private static int linkStatus(CommandSourceStack source, Selection action, String choice) {
         var link = MineBackup.knotLink().client();
-        var read = choice == null ? link.refresh() : link.select(choice);
+        var world = link.world();
+        var read = link.choose(world, action, choice, projectAccess(source, world, false, 0));
         read.whenComplete(
                 (status, error) ->
                         source.getServer()
@@ -651,12 +772,16 @@ public final class Command {
                                                         () ->
                                                                 FailureMessages.status(status.code(), status.detail()),
                                                         false);
+                                                var pref = link.preference();
+                                                var bound = link.binding();
+                                                if (bound != null && bound.id() != null)
+                                                    source.sendSuccess(() -> Component.translatable("minebackup.project.current", bound.choice().display()), false);
+                                                source.sendSuccess(() -> Component.translatable(pref.fixed() ? "minebackup.project.fixed" : "minebackup.project.ask", pref.pinnedLabel()), false);
                                                 if(link.latest()!=null)source.sendSuccess(()->FailureMessages.observation(link.latest()),false);
-                                                if (status.choices().size() > 1 && CommandPermissions.canUse(source, CommandCapability.TARGET_RESTORE)) {
+                                                if ((!status.code().equals("connected") || status.choices().size() > 1) && CommandPermissions.canUse(source, CommandCapability.TARGET_RESTORE)) {
                                                     for (var candidate : status.choices()) {
                                                         var command = "/mb status select " + candidate.key();
-                                                        source.sendSuccess(() -> Component.translatable("minebackup.interop.select_choice",
-                                                                candidate.endpoint().display(), candidate.label()).withStyle(style -> style
+                                                        source.sendSuccess(() -> projectName(candidate).copy().withStyle(style -> style
                                                                 .withClickEvent(new ClickEvent.SuggestCommand(command))
                                                                 .withHoverEvent(new HoverEvent.ShowText(Component.literal(command)))), false);
                                                     }
