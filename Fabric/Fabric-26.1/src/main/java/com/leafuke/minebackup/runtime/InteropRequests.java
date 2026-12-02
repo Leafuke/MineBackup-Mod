@@ -234,6 +234,10 @@ public final class InteropRequests implements KnotLinkGateway {
         if (caps.contains("importance"))
             for (var cmd : List.of("GET_IMPORTANCE", "MARK_IMPORTANT"))
                 cmds.put(cmd, new BackendCapabilitiesResult.Command(Map.of()));
+        if (b.id() != null && caps.contains("branchCheckout")) {
+            cmds.put("LIST_BRANCHES", new BackendCapabilitiesResult.Command(Map.of()));
+            cmds.put("CHECKOUT", new BackendCapabilitiesResult.Command(Map.of()));
+        }
         if (caps.contains("catalog"))
             cmds.put("LIST_BACKUPS", new BackendCapabilitiesResult.Command(Map.of()));
         if (caps.contains("restoreIntegrated") || caps.contains("restoreSidecar")) {

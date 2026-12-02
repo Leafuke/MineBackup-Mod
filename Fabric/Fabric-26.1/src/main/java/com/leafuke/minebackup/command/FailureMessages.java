@@ -99,6 +99,9 @@ public final class FailureMessages {
     public static Component detail(OperationFailure failure, String operation) {
         String key = failure.message();
         return switch (key) {
+            case "stale_branch", "branch_direct_source_required", "branch_workspace_unavailable",
+                    "branch_mapping_required", "branch_unavailable", "working_state_conflict", "prepare_required" ->
+                    Component.translatable("minebackup.checkout.state." + key);
             case "offline", "backend_offline", "relay_unreachable", "signal_disconnected" -> status(key, "");
             case "result_unknown", "recovery_required" -> operation.isBlank()
                     ? Component.translatable("minebackup.interop." + key + "_generic")

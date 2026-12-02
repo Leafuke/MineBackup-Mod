@@ -378,13 +378,15 @@ public final class InteropClient implements AutoCloseable {
                     var t = item.getAsJsonObject();
                     if (!refs.add(string(t, "targetRef"))) throw new Rejection("target_ambiguous");
                     if (!Set.of("world", "container").contains(string(t, "scope"))) throw new Rejection("target_unverified");
+                    var targetCapabilities = new HashSet<>(caps);
+                    if (!t.has("branchCheckout") || !bool(t, "branchCheckout")) targetCapabilities.remove("branchCheckout");
                     candidates.add(
                             new Choice(
                                     endpoint,
                                     string(t, "targetRef"),
                                     string(t, "scope"),
                                     targetLabel(endpoint, t, legacyProjects),
-                                    Set.copyOf(caps), version));
+                                    Set.copyOf(targetCapabilities), version));
                 }
                 distinguishLabels(candidates.subList(first, candidates.size()));
                 if (matches.getAsJsonArray("targets").isEmpty())
@@ -795,7 +797,7 @@ public final class InteropClient implements AutoCloseable {
         if (!"finished".equals(current.state())
                 || current.recoveryPending()
                 || !"eligible".equals(current.reopen())
-                || !"restore".equals(current.kind())
+                || !InteropSnapshot.changesWorld(current.kind())
                 || "unknown".equals(current.disk())) throw new Rejection("world_in_use");
         return id;
     }
@@ -891,13 +893,21 @@ public final class InteropClient implements AutoCloseable {
                     JsonObject req = filters.deepCopy();
                     req.addProperty("view", view);
                     boolean backups = view.equals("backups");
+                    boolean branches = view.equals("branches") || view.equals("branch");
+                    long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
                     long remainingBytes = BACKUP_CATALOG_BYTE_BUDGET;
                     var items = new JsonArray();
                     var cursors = new HashSet<String>();
                     do {
-                        var body = transport.call(b.endpoint().instance(), "catalog", req, 5000);
+                        int timeout = 5000;
+                        if (branches) {
+                            long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                            if (remainingMillis <= 0) throw new java.net.SocketTimeoutException("Branch catalog timed out");
+                            timeout = (int) Math.min(30_000L, remainingMillis);
+                        }
+                        var body = transport.call(b.endpoint().instance(), "catalog", req, timeout);
                         if (binding != b) throw new Rejection("stale_binding");
-                        if (backups) {
+                        if (backups || branches) {
                             // Bound the combined payload before retaining another page.
                             remainingBytes -= 3L * body.toString().length();
                             if (remainingBytes < 0) throw new IOException("oversized_catalog");
@@ -935,7 +945,7 @@ public final class InteropClient implements AutoCloseable {
                     String targetRef = target == null ? b.choice().target() : target;
                     if (b.id() == null && (!options.has("explicitTarget") || targetRef.isBlank()))
                         throw new Rejection("stale_binding");
-                    if (kind.equals("restore")
+                    if (InteropSnapshot.changesWorld(kind)
                             && b.choice().scope().equals("container")
                             && targetRef.equals(b.choice().target()))
                         throw new Rejection("target_unverified");
@@ -961,7 +971,13 @@ public final class InteropClient implements AutoCloseable {
                     if (b.id() != null) body.addProperty("bindingId", b.id().toString());
                     if (binding != b) throw new Rejection("stale_binding");
                     var w = new Watch(b.endpoint(), b.world().session(), id, kind, targetRef);
+                    if (kind.equals("checkout")) {
+                        w.branchId = uuid(options, "branchId");
+                        w.branchUpdateId = uuid(options, "updateId");
+                    }
                     synchronized (this) {
+                        if (watches.values().stream().anyMatch(existing -> existing.session.equals(w.session)
+                                && (kind.equals("checkout") || "checkout".equals(existing.kind)))) throw new Rejection("busy");
                         if (binding() != b || world != b.world() || releasing != null) throw new Rejection("stale_binding");
                         if (watches.containsKey(id) || Files.exists(pointer(id)))
                             throw new Rejection("request_conflict");
@@ -1012,6 +1028,7 @@ public final class InteropClient implements AutoCloseable {
         volatile Endpoint endpoint;
         final UUID session, id;
         volatile String kind, target;
+        UUID branchId, branchUpdateId;
         InteropSnapshot previous;
         long rev, lastSeen = System.nanoTime();
         volatile long next;
@@ -1039,9 +1056,7 @@ public final class InteropClient implements AutoCloseable {
     }
 
     private void persist(Watch w) throws IOException {
-        InteropFiles.writeObject(
-                pointer(w.id),
-                object(
+        var record = object(
                         "product",
                         w.endpoint.product(),
                         "domainId",
@@ -1063,7 +1078,12 @@ public final class InteropClient implements AutoCloseable {
                         "kind",
                         w.kind,
                         "targetRef",
-                        w.target));
+                        w.target);
+        if ("checkout".equals(w.kind)) {
+            record.addProperty("branchId", w.branchId.toString());
+            record.addProperty("updateId", w.branchUpdateId.toString());
+        }
+        InteropFiles.writeObject(pointer(w.id), record);
     }
 
     private Path pointer(UUID id) {
@@ -1126,6 +1146,10 @@ public final class InteropClient implements AutoCloseable {
                                 id,
                                 string(r, "kind"),
                                 string(r, "targetRef"));
+                if ("checkout".equals(recovered.kind)) {
+                    recovered.branchId = uuid(r, "branchId");
+                    recovered.branchUpdateId = uuid(r, "updateId");
+                }
                 watches.put(id, recovered);
                 poll(recovered, true);
             }
@@ -1207,7 +1231,7 @@ public final class InteropClient implements AutoCloseable {
                                         >= Duration.ofMinutes(2).toNanos()) {
                                     if (!w.detached) {
                                         w.detached = true;
-                                        listener.unconfirmed(w.id, "restore".equals(w.kind));
+                                        listener.unconfirmed(w.id, InteropSnapshot.changesWorld(w.kind));
                                     }
                                     if (showDiagnostics(w)) setStatus(
                                             "result_unknown",
@@ -1234,6 +1258,11 @@ public final class InteropClient implements AutoCloseable {
                 || w.kind != null && !w.kind.equals(value.kind())
                 || w.target != null && !w.target.equals(value.target()))
             throw new IOException("wrong_operation");
+        if (value.kind().equals("checkout") && (!Objects.equals(w.branchId, value.branchId())
+                || !Objects.equals(w.branchUpdateId, value.branchUpdateId()))) {
+            if (w.kind == null) watches.remove(w.id, w);
+            throw new IOException("unrequested_checkout");
+        }
         if (w.kind == null) {
             Binding current = binding;
             if (current == null
@@ -1279,7 +1308,7 @@ public final class InteropClient implements AutoCloseable {
                 && value.step().target().equals(b.choice().target())) {
             runStep(w, b, value);
         } else if (value.state().equals("finished")
-                && (!value.kind().equals("restore")
+                && (!InteropSnapshot.changesWorld(value.kind())
                         || Set.of(
                                         "opened",
                                         "openFailed",
@@ -1287,7 +1316,8 @@ public final class InteropClient implements AutoCloseable {
                                         "abandoned",
                                         "unconfirmed")
                                 .contains(Objects.toString(value.followUp(), ""))
-                        || value.reopen().equals("notRequested"))) forget(w);
+                        || value.reopen().equals("notRequested")
+                        || value.kind().equals("checkout") && !value.recoveryPending() && value.followUp() == null)) forget(w);
     }
 
     private void runStep(Watch w, Binding b, InteropSnapshot value) throws Exception {

@@ -1,5 +1,7 @@
 package com.leafuke.minebackup.runtime;
 
+import com.leafuke.minebackup.api.v2.BranchCheckoutRequest;
+import com.leafuke.minebackup.api.v2.BranchCheckoutResult;
 import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
 import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
 import com.leafuke.minebackup.api.v2.BackupCatalogResult;
@@ -106,6 +108,13 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             unconfirmed(value.operation());
             return;
         }
+        if (active instanceof BranchCheckoutHandle checkout) {
+            if (value.result() != null) {
+                var result = checkout.terminal(value);
+                if (result != null) completeCheckout(checkout, result);
+            }
+            return;
+        }
         if (value.result() == null) return;
         String outcome = value.result().get("outcome").getAsString();
         OperationFailure failure =
@@ -196,6 +205,9 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
     synchronized void unconfirmed(UUID id) {
         if (active == null || !active.id().equals(id)) return;
+        if (active instanceof BranchCheckoutHandle checkout)
+            completeCheckout(checkout, checkout.result(BranchCheckoutResult.Outcome.UNCONFIRMED,
+                    new OperationFailure(OperationFailure.Code.CROSS_PROCESS_STATE_UNCERTAIN, "result_unknown")));
         if (active instanceof BackupOperationHandle backup)
             failBackup(
                     backup, OperationFailure.Code.CROSS_PROCESS_STATE_UNCERTAIN, "result_unknown");
@@ -308,6 +320,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     synchronized void checkSessionTimeout() {
+        if (active instanceof BranchCheckoutHandle checkout && nanoTime.getAsLong() - checkout.started >= Duration.ofMinutes(15).toNanos())
+            unconfirmed(checkout.id());
         if (interop == null && session != null && !ending.contains(active) && session.expired()) {
             var timeout = session.timeout();
             if (timeout.code() == OperationFailure.Code.REJOIN_FAILED && active instanceof RestoreOperationHandle restore) {
@@ -342,7 +356,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             presentation = activePresentation();
             if (session != null) session.finishing();
         }
-        OperationFailure failure = result instanceof BackupResult backup ? backup.failure().orElse(null)
+        OperationFailure failure = result instanceof BranchCheckoutResult checkout ? checkout.failure().orElse(null)
+                : result instanceof BackupResult backup ? backup.failure().orElse(null)
                 : result instanceof RestoreResult restore ? restore.failure().orElse(null) : null;
         Runnable complete = () -> {
             synchronized (this) {
@@ -444,6 +459,47 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         if (protect) discoverProtection(handle, "BACKUP", true, () -> submitBackup(handle, command));
         else submitBackup(handle, command);
         return handle;
+    }
+
+    synchronized OperationHandle<BranchCheckoutResult> checkout(BranchCheckoutRequest request) {
+        if (closed || !serverAvailable.getAsBoolean()) return BranchCheckoutHandle.refused(request,
+                new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "no_active_server"));
+        if (hasActiveOperation()) return BranchCheckoutHandle.refused(request, new OperationFailure(OperationFailure.Code.BUSY, "busy"));
+        var client = interop.client();
+        var binding = client.binding();
+        var failure = BranchCatalog.unavailable(interop, binding);
+        if (failure != null) return BranchCheckoutHandle.refused(request, failure);
+        var selected = request.selection();
+        var tip = selected.tip();
+        if (!BranchCatalog.matches(tip.branch(), binding) || !binding.world().session().equals(selected.sessionId())
+                || !binding.id().equals(selected.bindingId()))
+            return BranchCheckoutHandle.refused(request, new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "stale_binding"));
+        if (!signalConnected.getAsBoolean()) return BranchCheckoutHandle.refused(request,
+                new OperationFailure(OperationFailure.Code.CONNECTION_CLOSED, "signal_disconnected"));
+        var handle = new BranchCheckoutHandle(request, nanoTime.getAsLong());
+        restoreGeneration++;
+        active = handle;
+        startSession(handle, true);
+        if (active != handle) return handle;
+        var options = InteropWire.object("branchId", tip.branch().branchId(), "updateId", tip.updateId(), "preview", selected.preview());
+        client.submit(binding, handle.id(), "checkout", null, options).whenComplete((receipt, error) -> {
+            synchronized (this) {
+                if (active != handle || ending.contains(handle)) return;
+                if (error != null) completeCheckout(handle, BranchCheckoutResult.refused(tip, KnotLinkCommunicationException.failure(error)));
+                else handle.transition(OperationPhase.RUNNING);
+            }
+        });
+        return handle;
+    }
+
+    private void completeCheckout(BranchCheckoutHandle handle, BranchCheckoutResult result) {
+        var phase = switch (result.outcome()) {
+            case SWITCHED, ALREADY_CURRENT, SWITCHED_REJOIN_FAILED, RESTART_HANDOFF_ACCEPTED -> OperationPhase.SUCCEEDED;
+            case REJECTED, UNSUPPORTED, STALE_TARGET -> OperationPhase.REJECTED;
+            case CANCELLED -> OperationPhase.CANCELLED;
+            case FAILED, UNCONFIRMED -> OperationPhase.FAILED;
+        };
+        finishHandle(handle, phase, result);
     }
 
     InternalRestoreHandle restoreCurrent(RestoreRequest request) {
@@ -561,7 +617,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         if (active == null || active.phase().isTerminal()) {
             return Optional.empty();
         }
-        OperationType type = active instanceof RestoreOperationHandle
+        OperationType type = active instanceof BranchCheckoutHandle ? OperationType.BRANCH_CHECKOUT : active instanceof RestoreOperationHandle
                 ? OperationType.RESTORE
                 : active instanceof BackupProtectionHandle ? OperationType.BACKUP_PROTECTION
                 : active instanceof CatalogOperationHandle
@@ -721,6 +777,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     void completeDedicatedHandoff() {
         RestoreOperationHandle restore;
         synchronized (this) {
+            if (active instanceof BranchCheckoutHandle checkout) {
+                completeCheckout(checkout, checkout.result(BranchCheckoutResult.Outcome.RESTART_HANDOFF_ACCEPTED, null));
+                return;
+            }
             restore = active instanceof RestoreOperationHandle candidate ? candidate : null;
         }
         if (restore != null) {
@@ -735,6 +795,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     synchronized OperationPresentation activePresentation() {
+        if (active instanceof BranchCheckoutHandle checkout) return checkout.request.presentation();
         if (active instanceof RestoreOperationHandle restore) {
             return restore.request().presentation();
         }
@@ -828,6 +889,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         synchronized (this) {
             current = active;
         }
+        if (current instanceof BranchCheckoutHandle && preserveActiveRestore) return;
         if (current instanceof RestoreOperationHandle restore
                 && preserveActiveRestore
                 && (restore.phase() == OperationPhase.SUBMITTING
@@ -1203,6 +1265,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     private void failForShutdown(AbstractOperationHandle<?> current, String message) {
+        if (current instanceof BranchCheckoutHandle checkout) { unconfirmed(checkout.id()); return; }
         if (current instanceof BackupOperationHandle backup) {
             if(interop!=null){unconfirmed(backup.id());return;}
             failBackup(backup, OperationFailure.Code.SERVER_STOPPED, message);

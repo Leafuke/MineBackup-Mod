@@ -20,7 +20,15 @@ public record InteropSnapshot(
         JsonObject result,
         String followUp,
         Action step,
-        boolean warnings) {
+        boolean warnings,
+        UUID branchId,
+        UUID branchUpdateId,
+        boolean handoffConfirmed) {
+    public InteropSnapshot(UUID operation, String kind, String target, long rev, String state, String disk,
+                           boolean recoveryPending, String reopen, JsonObject result, String followUp, Action step, boolean warnings) {
+        this(operation, kind, target, rev, state, disk, recoveryPending, reopen, result, followUp, step, warnings, null, null, false);
+    }
+
     public record Action(UUID id, String kind, UUID session, String target, UUID releases) {}
 
     public record Ack(String outcome, Boolean continuous, UUID handoffId) {
@@ -29,16 +37,20 @@ public record InteropSnapshot(
         }
     }
 
+    public static boolean changesWorld(String kind) {
+        return "restore".equals(kind) || "checkout".equals(kind);
+    }
+
     public static InteropSnapshot parse(JsonObject o) throws IOException {
         UUID op = uuid(o, "operationId");
-        String kind = one(o, "kind", "backup", "backupAll", "restore", "setImportance");
+        String kind = one(o, "kind", "backup", "backupAll", "restore", "checkout", "setImportance");
         String target = string(o, "targetRef");
         long rev = integer(o, "rev", 1, 9_007_199_254_740_991L);
         String state = one(o, "state", "queued", "running", "unresolved", "finished");
         String disk = null, reopen = null;
         boolean pending = false;
         String follow = null;
-        if (kind.equals("restore")) {
+        if (changesWorld(kind)) {
             disk = one(o, "disk", "untouched", "committed", "rolledBack", "unknown");
             reopen = one(o, "reopen", "blocked", "eligible", "notRequested");
             pending = bool(o, "recoveryPending");
@@ -54,6 +66,9 @@ public record InteropSnapshot(
                                 "abandoned",
                                 "unconfirmed");
         }
+        UUID branch = kind.equals("checkout") ? uuid(o, "branchId") : null;
+        UUID update = kind.equals("checkout") ? uuid(o, "updateId") : null;
+        boolean handoffConfirmed = o.has("handoffConfirmed") && bool(o, "handoffConfirmed");
         JsonObject result = null;
         if (state.equals("finished")) {
             result = o.getAsJsonObject("result");
@@ -71,6 +86,13 @@ public record InteropSnapshot(
                     if (effect.equals("copied") && (result.has("backupRef") || result.has("important")))
                         throw new IOException("invalid_copy_receipt");
                 }
+                if (kind.equals("checkout")) {
+                    if (!branch.equals(uuid(result, "branchId")) || !update.equals(uuid(result, "updateId")))
+                        throw new IOException("wrong_checkout_target");
+                    String effect = one(result, "effect", "already_current", "switched");
+                    if (!(effect.equals("already_current") ? "untouched" : "committed").equals(disk) || pending)
+                        throw new IOException("invalid_checkout_receipt");
+                }
                 if (kind.equals("restore") || kind.equals("setImportance"))
                     string(result, "backupRef");
                 if (kind.equals("setImportance") || result.has("important"))
@@ -83,7 +105,7 @@ public record InteropSnapshot(
             String action = one(s, "kind", "saveAndFreeze", "thaw", "saveAndExit", "open");
             one(s, "status", "pending", "claimed");
             integer(s, "remainingMs", 0, Integer.MAX_VALUE);
-            if ((action.equals("open") || action.equals("saveAndExit")) && !kind.equals("restore"))
+            if ((action.equals("open") || action.equals("saveAndExit")) && !changesWorld(kind))
                 throw new IOException("invalid_action");
             if (action.equals("open")
                     && ("queued".equals(state) || "unresolved".equals(state) || pending || !"eligible".equals(reopen) || "unknown".equals(disk)))
@@ -99,7 +121,7 @@ public record InteropSnapshot(
         boolean warnings = o.has("warningCodes") && !o.getAsJsonArray("warningCodes").isEmpty();
         return new InteropSnapshot(
                 op, kind, target, rev, state, disk, pending, reopen, result, follow, step,
-                warnings);
+                warnings, branch, update, handoffConfirmed);
     }
 
     private static String one(JsonObject o, String key, String... values) throws IOException {

@@ -27,6 +27,8 @@ public final class CommandHelpRegistry {
             entry(CommandCapability.TARGET_RESTORE, "target restore", "<config_id> <folder> <file>",
                     "minebackup.help.summary.restore_target",
                     "/mb target restore config-1 world-27 version-78"),
+            entry(CommandCapability.BROWSE, "checkout", "", "minebackup.checkout.help_list", "/mb checkout"),
+            entry(CommandCapability.RESTORE, "checkout <branch>", "", "minebackup.checkout.help_switch", "/mb checkout Redstone lab"),
             entry(CommandCapability.BROWSE, "status", "", "minebackup.help.summary.status", "/mb status"),
             entry(CommandCapability.TARGET_RESTORE, "status select", "<choice>", "minebackup.help.summary.status_select",
                     "/mb status select <choice>"),

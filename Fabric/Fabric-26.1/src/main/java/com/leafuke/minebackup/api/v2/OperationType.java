@@ -4,5 +4,6 @@ public enum OperationType {
     BACKUP,
     RESTORE,
     BACKUP_PROTECTION,
-    CATALOG
+    CATALOG,
+    BRANCH_CHECKOUT
 }

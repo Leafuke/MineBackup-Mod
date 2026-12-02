@@ -106,6 +106,7 @@ public final class DedicatedRestoreManager {
                 com.leafuke.minebackup.interop.InteropWire.object(
                         "operationId",
                         snapshot.operation(),
+                        "kind", snapshot.kind(),
                         "targetRef",
                         snapshot.target(),
                         "instanceId",
@@ -131,6 +132,10 @@ public final class DedicatedRestoreManager {
                         config.operationTimeoutSeconds(),
                         "releaseTimeout",
                         config.worldReleaseTimeoutSeconds());
+        if (snapshot.kind().equals("checkout")) {
+            record.addProperty("branchId", snapshot.branchId().toString());
+            record.addProperty("updateId", snapshot.branchUpdateId().toString());
+        }
         com.leafuke.minebackup.interop.InteropFiles.writeObject(
                 dir.resolve("handoff.json"), record);
         var launch = new ArrayList<>(sidecarCommand(dir));

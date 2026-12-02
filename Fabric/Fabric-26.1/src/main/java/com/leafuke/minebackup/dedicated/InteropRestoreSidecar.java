@@ -220,7 +220,10 @@ public final class InteropRestoreSidecar {
                                 object("operationId", op, "sessionId", session),
                                 2000));
         if (!snap.operation().equals(op)
-                || !snap.kind().equals("restore")
+                || !InteropSnapshot.changesWorld(snap.kind())
+                || !snap.kind().equals(h.has("kind") ? string(h, "kind") : "restore")
+                || snap.kind().equals("checkout") && (!snap.branchId().equals(uuid(h, "branchId"))
+                        || !snap.branchUpdateId().equals(uuid(h, "updateId")))
                 || !snap.target().equals(string(h, "targetRef"))
                 || snap.step() != null
                         && (!snap.step().session().equals(session)

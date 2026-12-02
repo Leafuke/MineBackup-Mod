@@ -90,7 +90,7 @@ final class OperationChat {
     }
 
     synchronized void observe(InteropSnapshot s, Function<String, CompletableFuture<String>> lookup) {
-        boolean restore = s.kind().equals("restore");
+        boolean restore = InteropSnapshot.changesWorld(s.kind());
         if (s.result() != null && s.result().has("backupRef")) ref = s.result().get("backupRef").getAsString();
         if (s.recoveryPending()) {
             if (!recovery) {
@@ -109,7 +109,7 @@ final class OperationChat {
             if (!started && !automatic) {
                 started = true;
                 if (restore) send(MessageSlot.RESTORE_PREPARING,
-                        tr("minebackup.broadcast.restore.started", world), world, backup());
+                        tr(s.kind().equals("checkout") ? "minebackup.checkout.started" : "minebackup.broadcast.restore.started", world), world, backup());
                 else {
                     Component subject = manual && binding != null && binding.id() != null && target.equals(binding.choice().target())
                             ? world.copy().append(" · " + binding.choice().display())
@@ -172,6 +172,11 @@ final class OperationChat {
                     : OperationFailure.Code.BACKEND_REJECTED, code(result)), shortId);
             if (outcome.equals("cancelled")) notice(restore, reason);
             else failure(restore, reason);
+            return;
+        }
+        if (s.kind().equals("checkout")) {
+            send(MessageSlot.RESTORE_SUCCEEDED, withWarnings(tr(result.get("effect").getAsString().equals("already_current")
+                    ? "minebackup.checkout.already" : "minebackup.checkout.switched"), s), world, backup());
             return;
         }
         if (restore) {

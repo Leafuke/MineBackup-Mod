@@ -55,6 +55,8 @@ public final class Command {
                 .requires(CommandPermissions::hasAnyAccess)
                 .executes(context -> sendHelp(context.getSource()))
                 .then(statusCommand())
+                .then(CheckoutCommands.checkout())
+                .then(CheckoutCommands.action())
                 .then(Commands.literal("choose")
                         .requires(Command::canChooseBackup)
                         .then(Commands.argument("ticket", StringArgumentType.word())
@@ -278,6 +280,7 @@ public final class Command {
     }
 
     public static void registerTicketCleanup() {
+        CheckoutCommands.registerCleanup();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server ->
                 tickets.prune(MineBackup.knotLink().client().world(), owner -> owner instanceof ServerPlayer player
                         && server.getPlayerList().getPlayer(player.getUUID()) != player, System.nanoTime()));
@@ -714,7 +717,7 @@ public final class Command {
                 FailureMessages.message(failure)));
     }
 
-    private static String callerId(CommandSourceStack source) {
+    static String callerId(CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
         return player == null
                 ? "minebackup:console"

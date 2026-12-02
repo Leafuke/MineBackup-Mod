@@ -18,5 +18,12 @@ public record LinkedOperationStatus(
             Optional<String> disk,
             boolean recoveryPending,
             Optional<String> reopen,
-            Optional<String> followUp) {}
+            Optional<String> followUp,
+            Optional<BranchTip> branchTip,
+            boolean handoffConfirmed) {
+        public Snapshot(String kind, String targetRef, long revision, String state, Optional<String> outcome,
+                        Optional<String> disk, boolean recoveryPending, Optional<String> reopen, Optional<String> followUp) {
+            this(kind, targetRef, revision, state, outcome, disk, recoveryPending, reopen, followUp, Optional.empty(), false);
+        }
+    }
 }

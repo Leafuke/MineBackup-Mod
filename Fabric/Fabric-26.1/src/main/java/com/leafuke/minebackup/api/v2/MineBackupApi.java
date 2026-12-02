@@ -65,6 +65,19 @@ public interface MineBackupApi {
                 result.failure()));
     }
 
+    /** Read branches for the current source, or preview one exact tip without issuing a world operation. */
+    default CompletionStage<BranchCatalogResult> listCurrentBranches(BranchCatalogRequest request) {
+        java.util.Objects.requireNonNull(request);
+        return java.util.concurrent.CompletableFuture.completedFuture(BranchCatalogResult.failed(
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
+
+    /** The caller owns user confirmation. Submit the selection obtained from a preview. */
+    default OperationHandle<BranchCheckoutResult> checkoutCurrentBranch(BranchCheckoutRequest request) {
+        return new CompletedOperationHandle<>(request.callerId(), BranchCheckoutResult.refused(request.selection().tip(),
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
+
     RuntimeStatus runtimeStatus();
 
     default CompletionStage<BackendCapabilitiesResult> backendCapabilities(BackendCapabilitiesRequest request) {

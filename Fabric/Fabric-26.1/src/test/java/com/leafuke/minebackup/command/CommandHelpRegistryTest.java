@@ -14,7 +14,7 @@ class CommandHelpRegistryTest {
                 CommandHelpRegistry.visiblePaths(
                         capability -> capability == CommandCapability.BACKUP));
         assertEquals(
-                List.of("restore", "confirm", "stop"),
+                List.of("restore", "confirm", "stop", "checkout <branch>"),
                 CommandHelpRegistry.visiblePaths(
                         capability -> capability == CommandCapability.RESTORE));
         assertEquals(

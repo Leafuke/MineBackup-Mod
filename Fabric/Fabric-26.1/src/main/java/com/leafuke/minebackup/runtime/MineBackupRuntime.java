@@ -1,5 +1,9 @@
 package com.leafuke.minebackup.runtime;
 
+import com.leafuke.minebackup.api.v2.BranchCatalogRequest;
+import com.leafuke.minebackup.api.v2.BranchCatalogResult;
+import com.leafuke.minebackup.api.v2.BranchCheckoutRequest;
+import com.leafuke.minebackup.api.v2.BranchCheckoutResult;
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.api.v2.AutoBackupState;
 import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
@@ -93,7 +97,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         @Override public void receiptMissing(UUID id, InteropClient.Binding origin, String kind, String target) {
                             if (kind.equals("setImportance")) return;
                             var chat = chatFor(id, origin, target, kind.equals("backupAll"));
-                            if (chat != null) chat.unknown(kind.equals("restore"));
+                            if (chat != null) chat.unknown(InteropSnapshot.changesWorld(kind));
                         }
 
                         public void unconfirmed(UUID id, boolean restore) {
@@ -120,6 +124,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         final Path root;
         final RestoreSession.RejoinInfo info;
         OperationChat chat;
+        boolean checkout;
         volatile boolean stopped, opening;
         volatile long startBefore;
 
@@ -408,7 +413,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private void onSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
-        if (origin != null && s.kind().equals("restore")) {
+        if (origin != null && InteropSnapshot.changesWorld(s.kind())) {
             synchronized (operations) {
                 if (s.state().equals("finished") && !s.recoveryPending()) {
                     observedRestores.remove(s.operation());
@@ -427,7 +432,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private void presentSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
-        if (origin != null && Set.of("backup", "restore", "backupAll").contains(s.kind())) {
+        if (origin != null && Set.of("backup", "restore", "backupAll", "checkout").contains(s.kind())) {
             var chat = chatFor(s.operation(), origin, s.target(), s.kind().equals("backupAll"));
             if (chat != null) {
                 boolean announce = false;
@@ -451,6 +456,11 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             InteropClient.Binding b, InteropSnapshot snap, long deadline, BooleanSupplier live) {
         var answer = new CompletableFuture<Ack>();
         var step = snap.step();
+        if (snap.kind().equals("checkout") && step.kind().equals("saveAndExit")
+                && operations.activeSnapshot().filter(op -> op.requestId().equals(snap.operation())
+                        && op.type() == com.leafuke.minebackup.api.v2.OperationType.BRANCH_CHECKOUT).isEmpty()) {
+            return CompletableFuture.completedFuture(Ack.of("abandoned"));
+        }
         if (step.kind().equals("open")) {
             Exit pending = exit;
             if (pending == null
@@ -534,6 +544,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                                         root.getFileName().toString(),
                                                         lan.reopen(),
                                                         lan.port()));
+                                pending.checkout = snap.kind().equals("checkout");
                                 pending.chat = chatFor(snap.operation(), b, snap.target(), false);
                                 if (!dedicatedServer) {
                                     // Persist the local close fence before any player is
@@ -578,11 +589,16 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     }
 
     private Component restoreText(Exit pending, MessageSlot slot, String key) {
+        if (pending.checkout) key = switch (slot) {
+            case RESTORE_REJOIN -> "minebackup.checkout.rejoining";
+            case RESTORE_SUCCEEDED -> "minebackup.checkout.switched";
+            case RESTORE_KICK -> "minebackup.checkout.kick";
+            default -> key;
+        };
         Component original = Component.translatable(key);
-        if (pending.chat == null) return original;
-        Component resolved = pending.chat.resolve(slot, original);
+        Component resolved = pending.chat == null ? original : pending.chat.resolve(slot, original);
         // The LAN client recognizes this wrapper even when an addon supplies the visible text.
-        if (slot == MessageSlot.RESTORE_KICK && resolved != original)
+        if (slot == MessageSlot.RESTORE_KICK && (pending.checkout || resolved != original))
             return Component.translatableWithFallback("minebackup.message.restore.kick_custom", "%s", resolved);
         return resolved;
     }
@@ -784,7 +800,10 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                                     Optional.ofNullable(s.disk()),
                                                     s.recoveryPending(),
                                                     Optional.ofNullable(s.reopen()),
-                                                    Optional.ofNullable(s.followUp()))),
+                                                    Optional.ofNullable(s.followUp()),
+                                                    s.branchId() == null ? Optional.empty() : Optional.of(new com.leafuke.minebackup.api.v2.BranchTip(
+                                                            new com.leafuke.minebackup.api.v2.BranchRef(domain, s.target(), s.branchId()), s.branchUpdateId())),
+                                                    s.handoffConfirmed())),
                                     Optional.empty());
                         });
     }
@@ -824,6 +843,25 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     @Override
     public java.util.concurrent.CompletionStage<com.leafuke.minebackup.api.v2.BackupProtectionResult> queryBackupProtection(
             com.leafuke.minebackup.api.v2.BackupProtectionRequest request) { return operations.protection(request, false).completion(); }
+
+    @Override
+    public CompletionStage<BranchCatalogResult> listCurrentBranches(BranchCatalogRequest request) {
+        return BranchCatalog.read(knotLink, java.util.Objects.requireNonNull(request)).thenApply(result -> {
+            if (!dedicatedServer || request.tip().isEmpty() || result.entries().stream().noneMatch(entry ->
+                    entry.selection().isPresent() && entry.state() != com.leafuke.minebackup.api.v2.BranchEntry.State.ALREADY_CURRENT)) return result;
+            var restart = dedicatedRestore.availability(Config.get().dedicatedRestore(), Path.of("").toAbsolutePath());
+            return restart.available() ? result : BranchCatalogResult.failed(
+                    new OperationFailure(OperationFailure.Code.RESTART_UNAVAILABLE, restart.reason()));
+        });
+    }
+
+    @Override
+    public OperationHandle<BranchCheckoutResult> checkoutCurrentBranch(BranchCheckoutRequest request) {
+        java.util.Objects.requireNonNull(request);
+        var handle = operations.checkout(request);
+        rememberLocal(handle);
+        return handle;
+    }
 
     @Override
     public OperationHandle<RestoreResult> restoreCurrent(RestoreRequest request) {
