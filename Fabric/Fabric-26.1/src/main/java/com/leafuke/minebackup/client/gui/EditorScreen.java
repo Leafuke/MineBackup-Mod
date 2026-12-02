@@ -1,8 +1,11 @@
 package com.leafuke.minebackup.client.gui;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.layouts.FrameLayout;
+import net.minecraft.client.gui.layouts.SpacerElement;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -18,7 +21,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-abstract class EditorScreen extends Screen {
+abstract class EditorScreen extends SettingsPage {
     final Screen parent;
     final IntegratedServer server;
     private final ClientPacketListener connection;
@@ -26,10 +29,8 @@ abstract class EditorScreen extends Screen {
     private AtomicBoolean ticket;
     private long deadline;
     private boolean mayLeavePending;
-    LinearLayout body;
-    ScrollableLayout scroll;
-    int contentWidth;
-    Button saveButton;
+    private Button saveButton;
+    private Button closeButton;
     Component notice = Component.empty();
 
     EditorScreen(Screen parent, String title) {
@@ -50,45 +51,48 @@ abstract class EditorScreen extends Screen {
     abstract boolean canSave();
     abstract void save();
     abstract void defaults();
+    abstract void refresh();
 
-    @Override protected final void init() {
-        contentWidth = Math.min(340, width - 36);
-        body = LinearLayout.vertical().spacing(4);
-        addRenderableWidget(new StringWidget(0, 4, width, 16, title, font));
+    @Override protected final void addBody() {
         if (!notice.getString().isEmpty()) label(notice);
         addFields();
-        scroll = new ScrollableLayout(minecraft, body, Math.max(24, height - 56));
-        scroll.arrangeElements();
-        scroll.setX((width - scroll.getWidth()) / 2);
-        scroll.setY(22);
-        scroll.visitWidgets(this::addRenderableWidget);
-        int w = Math.min(112, (width - 16) / 3);
-        int x = (width - 3 * w - 8) / 2;
-        footer(x, w, tr("defaults"), this::defaults).active = !busy() && defaultsAvailable();
-        footer(x + w + 4, w, Component.translatable(mayLeavePending ? "gui.back" : "gui.cancel"),
-                this::onClose).active = !busy() || mayLeavePending;
-        saveButton = footer(x + 2 * w + 8, w, tr("save"), this::save);
+    }
+
+    @Override protected final void addFooter(LinearLayout footer) {
+        int w = (contentWidth - 24) / 4;
+        Button reset = button(footer, w, tr("defaults"), this::defaults);
+        reset.setTooltip(Tooltip.create(tr("defaults.hint")));
+        reset.active = !busy() && defaultsAvailable();
+        button(footer, w, tr("refresh"), this::refresh).active = !busy();
+        footer.addChild(SpacerElement.width(contentWidth - 4 * w - 16));
+        closeButton = button(footer, w, Component.translatable("gui.cancel"), this::onClose);
+        closeButton.active = !busy() || mayLeavePending;
+        saveButton = button(footer, w, tr("save"), this::save);
         updateSave();
     }
 
     boolean defaultsAvailable() { return true; }
     final boolean busy() { return ticket != null; }
     final void updateSave() {
-        if (saveButton != null) saveButton.active = !busy() && canSave();
+        if (saveButton == null) return;
+        boolean changed = dirty();
+        saveButton.active = !busy() && changed && canSave();
+        closeButton.setMessage(Component.translatable(mayLeavePending ? "gui.back" : changed ? "gui.cancel" : "gui.done"));
     }
 
-    final void label(Component text) {
-        body.addChild(new MultiLineTextWidget(text, font).setMaxWidth(contentWidth));
+    final void option(Component caption, AbstractWidget control) {
+        int labelWidth = contentWidth - control.getWidth() - 12;
+        LinearLayout row = body.addChild(LinearLayout.horizontal().spacing(12));
+        row.defaultCellSetting().alignVerticallyMiddle();
+        FrameLayout left = row.addChild(new FrameLayout(labelWidth, 20));
+        Component label = control.active ? caption : caption.copy().withStyle(ChatFormatting.GRAY);
+        left.addChild(new MultiLineTextWidget(label, font).setMaxWidth(labelWidth),
+                setting -> setting.alignHorizontallyLeft().alignVerticallyMiddle());
+        row.addChild(control);
     }
 
-    final Button action(Component text, Runnable run) {
-        Button button = body.addChild(Button.builder(text, b -> run.run()).width(contentWidth).build());
-        button.active = !busy();
-        return button;
-    }
-
-    private Button footer(int x, int w, Component text, Runnable run) {
-        return addRenderableWidget(Button.builder(text, b -> run.run()).bounds(x, height - 25, w, 20).build());
+    final int valueWidth() {
+        return Math.min(122, contentWidth * 2 / 5);
     }
 
     final boolean current() {

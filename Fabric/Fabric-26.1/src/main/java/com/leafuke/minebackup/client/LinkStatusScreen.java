@@ -1,20 +1,41 @@
 package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
-import com.leafuke.minebackup.client.gui.MineBackupConfigScreen;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork.Request;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork.View;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import java.util.UUID;
+import com.leafuke.minebackup.client.gui.SettingsPage;
 import com.leafuke.minebackup.command.FailureMessages;
-
+import com.leafuke.minebackup.interop.InteropClient;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.MultiLineTextWidget;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.layouts.LinearLayout;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-public final class LinkStatusScreen extends Screen {
+public final class LinkStatusScreen extends SettingsPage {
     private final Screen previous;
     private String reason;
-    private Object observed;
-    private Object routeStatus;
+    private View view;
+    private UUID pending;
+    private long requestedAt;
+    private boolean requested;
+
+    public static void registerNetwork() {
+        ClientPlayNetworking.registerGlobalReceiver(View.TYPE, (reply, context) -> {
+            if (context.client().screen instanceof LinkStatusScreen screen && reply.request().equals(screen.pending)) {
+                screen.pending = null;
+                screen.view = reply;
+                screen.rebuildWidgets();
+            }
+        });
+    }
+
+    private InteropClient.Observation observed;
+    private InteropClient.Status routeStatus;
 
     public LinkStatusScreen(Screen previous, String reason) {
         super(Component.translatable("minebackup.interop.title"));
@@ -22,65 +43,108 @@ public final class LinkStatusScreen extends Screen {
         this.reason = reason;
     }
 
-    protected void init() {
+    @Override protected void addBody() {
+        if (minecraft.getConnection() != null) {
+            if (!ClientPlayNetworking.canSend(Request.TYPE)) {
+                label(Component.translatable("minebackup.project.remote_unsupported"));
+                return;
+            }
+            if (!requested) request(InteropClient.Selection.REFRESH, "", 0);
+            if (view == null) {
+                label(Component.translatable(pending == null ? "minebackup.interop.response_timeout" : "minebackup.project.loading"));
+                return;
+            }
+            addStatus(view.code(), view.detail());
+            if (view.session().equals(ProjectSettingsNetwork.NONE)) return;
+            if (!view.current().isBlank()) label(Component.translatable("minebackup.project.current", view.current()));
+            label(Component.translatable(view.fixed() ? "minebackup.project.fixed" : "minebackup.project.ask", view.last()));
+            if (!view.fixed() && !view.last().isBlank()) label(Component.translatable("minebackup.project.last", view.last()));
+            if (view.manage()) button(body, contentWidth, Component.translatable("minebackup.project.set_ask"),
+                    () -> request(InteropClient.Selection.ASK, "", 0)).active = pending == null;
+            for (var row : view.rows()) {
+                var name = Component.literal(row.label() + " · ").append(Component.translatable("minebackup.project.scope." + row.scope()));
+                label(name);
+                if (view.manage()) {
+                    button(body, contentWidth, Component.translatable("minebackup.project.use"), () ->
+                            request(InteropClient.Selection.SESSION, row.key(), view.page())).active = pending == null;
+                    button(body, contentWidth, Component.translatable("minebackup.project.pin"), () ->
+                            request(InteropClient.Selection.FIX, row.key(), view.page())).active = pending == null;
+                }
+            }
+            if (view.page() > 0) button(body, contentWidth, Component.translatable("gui.previousPage"), () ->
+                    request(InteropClient.Selection.REFRESH, "", view.page() - 1));
+            if (view.page() + 1 < view.pages()) button(body, contentWidth, Component.translatable("gui.nextPage"), () ->
+                    request(InteropClient.Selection.REFRESH, "", view.page() + 1));
+            if (minecraft.hasSingleplayerServer() && MineBackup.knotLink().client().latest() != null)
+                label(FailureMessages.observation(MineBackup.knotLink().client().latest()));
+            return;
+        }
         var link = MineBackup.knotLink().client();
-        var status = link.status();
-        Component message = FailureMessages.status(reason == null ? status.code() : reason, status.detail());
-        int w = Math.min(320, width - 24), x = (width - w) / 2;
-        addRenderableWidget(new MultiLineTextWidget(x, 24, message, font).setMaxWidth(w));
-        routeStatus=status;
-        observed=link.latest();
-        int y=72;
-        if(link.latest()!=null){
-            var summary=FailureMessages.observation(link.latest());
-            addRenderableWidget(new MultiLineTextWidget(x,y,summary,font).setMaxWidth(w));y+=35;
+        routeStatus = link.status();
+        observed = link.latest();
+        addStatus(reason == null ? routeStatus.code() : reason, routeStatus.detail());
+        if (observed != null) label(FailureMessages.observation(observed));
+        for (var choice : routeStatus.choices()) {
+            Component endpoint = Component.literal(choice.endpoint().display() + " · " + choice.label());
+            button(body, contentWidth, endpoint, () -> link.select(choice.key()).whenComplete((s, e) -> updated()))
+                    .setTooltip(Tooltip.create(endpoint));
         }
-        for (var choice : status.choices()) {
-            if (y + 74 > height) break;
-            addRenderableWidget(
-                    Button.builder(
-                                    Component.literal(
-                                            choice.endpoint().display() + " · " + choice.label()),
-                                    b ->
-                                            link.select(choice.key())
-                                                    .whenComplete((s, e) -> updated()))
-                            .bounds(x, y, w, 20)
-                            .build());
-            y += 22;
-        }
-        addRenderableWidget(Button.builder(Component.translatable("minebackup.config.title"),
-                        b -> minecraft.setScreen(new MineBackupConfigScreen(this)))
-                .bounds(x, height - 50, w, 20).build());
-        addRenderableWidget(
-                Button.builder(
-                                Component.translatable("minebackup.interop.refresh"),
-                                b -> link.refresh().whenComplete((s, e) -> updated()))
-                        .bounds(x, height - 27, w / 2 - 2, 20)
-                        .build());
-        addRenderableWidget(
-                Button.builder(Component.translatable("gui.back"), b -> onClose())
-                        .bounds(x + w / 2, height - 27, w / 2, 20)
-                        .build());
     }
 
-    @Override public void tick(){
-        var link=MineBackup.knotLink().client();
-        if(link.latest()!=observed || link.status()!=routeStatus)rebuildWidgets();
+    private void addStatus(String code, String detail) {
+        if (code.equals("relay_unreachable")) {
+            label(FailureMessages.relayUnavailable());
+            button(body, contentWidth, FailureMessages.knotLinkDownloadLabel(),
+                    () -> ConfirmLinkScreen.confirmLinkNow(this, FailureMessages.KNOTLINK_DOWNLOAD));
+        } else {
+            label(FailureMessages.status(code, detail));
+        }
+    }
+
+    @Override protected void addFooter(LinearLayout footer) {
+        int w = (contentWidth - 4) / 2;
+        button(footer, w, Component.translatable("minebackup.interop.refresh"),
+                () -> {
+                    if (minecraft.getConnection() != null) request(InteropClient.Selection.REFRESH, "", 0);
+                    else MineBackup.knotLink().client().refresh().whenComplete((s, e) -> updated());
+                });
+        button(footer, w, Component.translatable("gui.back"), this::onClose);
+    }
+
+    private void request(InteropClient.Selection action, String key, int page) {
+        if (pending != null || !ClientPlayNetworking.canSend(Request.TYPE)) return;
+        pending = UUID.randomUUID();
+        requested = true;
+        requestedAt = System.nanoTime();
+        String scope = view == null ? "" : view.rows().stream().filter(r -> r.key().equals(key))
+                .map(ProjectSettingsNetwork.Row::scope).findFirst().orElse("");
+        ClientPlayNetworking.send(new Request(pending, view == null ? ProjectSettingsNetwork.NONE : view.session(), action, key, scope, page));
+    }
+
+    @Override public void tick() {
+        if (minecraft.getConnection() != null) {
+            if (pending != null && System.nanoTime() - requestedAt > java.time.Duration.ofSeconds(30).toNanos()) {
+                pending = null;
+                view = null;
+                rebuildWidgets();
+            }
+            return;
+        }
+        var link = MineBackup.knotLink().client();
+        if (link.latest() != observed || link.status() != routeStatus) rebuildWidgets();
     }
 
     private void updated() {
         Minecraft mc = Minecraft.getInstance();
-        mc.execute(
-                () -> {
-                    if (mc.screen == this) {
-                        reason = null;
-                        rebuildWidgets();
-                    }
-                });
+        mc.execute(() -> {
+            if (mc.screen == this) {
+                reason = null;
+                rebuildWidgets();
+            }
+        });
     }
 
-    @Override
-    public void onClose() {
-        Minecraft.getInstance().setScreen(previous);
+    @Override public void onClose() {
+        minecraft.setScreen(previous);
     }
 }

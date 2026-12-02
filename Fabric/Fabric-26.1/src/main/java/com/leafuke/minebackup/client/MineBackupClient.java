@@ -26,6 +26,7 @@ public final class MineBackupClient implements ClientModInitializer {
                         WorldOpenGate.opened(
                                 server.getWorldPath(
                                         net.minecraft.world.level.storage.LevelResource.ROOT)));
+        LinkStatusScreen.registerNetwork();
         ConfigEntry.register();
         Config.Snapshot config = Config.load();
         ClientHooks.register(new ClientHooks.Handler() {

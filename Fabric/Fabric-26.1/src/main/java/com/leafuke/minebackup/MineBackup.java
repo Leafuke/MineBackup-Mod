@@ -6,6 +6,7 @@ import com.leafuke.minebackup.api.v2.BackupRequest;
 import com.leafuke.minebackup.api.v2.BackupResult;
 import com.leafuke.minebackup.api.v2.OperationHandle;
 import com.leafuke.minebackup.interop.InteropClient;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork;
 import com.leafuke.minebackup.command.Command;
 import com.leafuke.minebackup.runtime.AutoBackupUpdateResult;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
@@ -40,6 +41,7 @@ public final class MineBackup implements ModInitializer {
         CommandRegistrationCallback.EVENT.register(
                 (dispatcher, registryAccess, environment) -> Command.register(dispatcher));
         Command.registerTicketCleanup();
+        ProjectSettingsNetwork.register();
         RUNTIME.registerEvents();
         LOGGER.info("MineBackup {} initialized with Minecraft interop v3.", ModInfo.version());
     }

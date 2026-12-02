@@ -2,6 +2,6 @@
   "required": true,
   "package": "com.leafuke.minebackup.client.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["LinkStatusEntryMixin", "WorldOpenFlowsMixin"],
+  "client": ["OptionsScreenMixin", "WorldOpenFlowsMixin"],
   "injectors": {"defaultRequire": 1}
 }

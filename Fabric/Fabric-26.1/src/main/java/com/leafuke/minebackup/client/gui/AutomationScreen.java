@@ -5,6 +5,7 @@ import com.leafuke.minebackup.config.Config;
 import com.leafuke.minebackup.config.WorldAutomationConfigStore.Mode;
 import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
 import com.leafuke.minebackup.runtime.WorldAutomationEdit;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -47,14 +48,15 @@ final class AutomationScreen extends EditorScreen {
         });
     }
 
+    @Override void refresh() {
+        if (!dirty()) { read(); return; }
+        minecraft.setScreen(new ConfirmScreen(discard -> {
+            minecraft.setScreen(current() ? this : null);
+            if (current() && discard) read();
+        }, tr("refresh"), tr("discard.detail"), tr("discard"), tr("keep_editing")));
+    }
+
     @Override void addFields() {
-        action(tr("refresh"), () -> {
-            if (!dirty()) { read(); return; }
-            minecraft.setScreen(new ConfirmScreen(discard -> {
-                minecraft.setScreen(current() ? this : null);
-                if (current() && discard) read();
-            }, tr("refresh"), tr("discard.detail"), tr("discard"), tr("keep_editing")));
-        });
         if (base == null) return;
         label(tr("world", base.world().displayName()));
         Component next = base.nextRun().<Component>map(time -> Component.literal(
@@ -62,17 +64,20 @@ final class AutomationScreen extends EditorScreen {
                         .withZone(ZoneId.systemDefault()).format(time)))
                 .orElseGet(() -> tr("none"));
         label(tr("next", next));
-        action(tr("pair", tr("mode"), tr("value." + mode.name())), () -> {
+        Button modeButton = Button.builder(tr("value." + mode.name()), b -> {
             Mode[] modes = Mode.values();
             mode = modes[(mode.ordinal() + 1) % modes.length];
             rebuildWidgets();
-        }).active = !busy() && !stale;
+        }).width(valueWidth()).createNarration(text -> tr("pair", tr("mode"), text.get()).copy()).build();
+        modeButton.active = !busy() && !stale;
+        option(tr("mode"), modeButton);
         if (mode == Mode.REMIND) label(tr("remind_only"));
         Component title = tr("range", tr("minutes"), 1, Config.MAX_AUTO_BACKUP_INTERVAL_MINUTES);
-        label(title);
-        EditBox interval = body.addChild(new EditBox(font, contentWidth, 20, title));
+        EditBox interval = new EditBox(font, valueWidth(), 20, title);
         interval.setValue(minutes);
         interval.active = !busy() && !stale && mode != Mode.OFF;
+        interval.setEditable(interval.active);
+        option(title, interval);
         interval.setTextColor(target() == null ? 0xffff7777 : 0xffeeeeee);
         interval.setResponder(raw -> {
             minutes = raw;
