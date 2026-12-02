@@ -55,6 +55,8 @@ public final class Command {
                 .requires(CommandPermissions::hasAnyAccess)
                 .executes(context -> sendHelp(context.getSource()))
                 .then(statusCommand())
+                .then(CloudCommands.commands())
+                .then(BackupBrowser.actions())
                 .then(CheckoutCommands.checkout())
                 .then(CheckoutCommands.action())
                 .then(Commands.literal("choose")
@@ -281,6 +283,7 @@ public final class Command {
 
     public static void registerTicketCleanup() {
         CheckoutCommands.registerCleanup();
+        BackupBrowser.registerCleanup();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server ->
                 tickets.prune(MineBackup.knotLink().client().world(), owner -> owner instanceof ServerPlayer player
                         && server.getPlayerList().getPlayer(player.getUUID()) != player, System.nanoTime()));
@@ -360,11 +363,15 @@ public final class Command {
     }
 
     private static int executeRestoreCurrent(CommandSourceStack source, String file) {
+        return executeRestoreCurrent(source, file, null);
+    }
+
+    static int executeRestoreCurrent(CommandSourceStack source, String file, InteropClient.Binding expected) {
         warnAboutVoxy(source);
         RestoreRequest request = file == null || file.isBlank()
                 ? RestoreRequest.latest(callerId(source))
                 : RestoreRequest.file(callerId(source), file);
-        OperationHandle<RestoreResult> handle = MineBackup.api().restoreCurrent(request);
+        OperationHandle<RestoreResult> handle = MineBackup.restoreSelected(request, expected);
         observeRestore(source, handle);
         return handle.phase() == OperationPhase.REJECTED ? 0 : 1;
     }
@@ -476,86 +483,10 @@ public final class Command {
     }
 
     private static int executeListCurrentBackups(CommandSourceStack source, int page) {
-        var link = MineBackup.knotLink().client();
-        var world = link.world();
-        var binding = link.binding();
-        MineBackup.api()
-                .listCurrentBackupDetails(BackupCatalogRequest.create(callerId(source)))
-                .whenComplete((result, error) ->
-                        source.getServer().executeIfPossible(() -> {
-                            boolean success = error == null && result.outcome() == BackupCatalogResult.Outcome.SUCCESS;
-                            var current = link.binding();
-                            if (!link.isCurrentWorld(world)
-                                    || (current != binding && (success || current != null))
-                                    || !canSeeCurrentCatalog(source, current, CommandCapability.BROWSE)) {
-                                return;
-                            }
-                            if (error != null) {
-                                MineBackup.LOGGER.warn("Unable to list current-world backups", error);
-                                source.sendFailure(
-                                        FailureMessages.message(error));
-                                return;
-                            }
-                            if (!success) {
-                                sendOperationFailure(source, result.failure());
-                                return;
-                            }
-                            MutableComponent message =
-                                    buildCurrentBackupList(
-                                            result.entries(),
-                                            page,
-                                            CommandPermissions.canUse(
-                                                    currentSource(source),
-                                                    CommandCapability.RESTORE));
-                            source.sendSuccess(() -> message, false);
-                        }));
-        return 1;
+        return BackupBrowser.open(source, false, page);
     }
 
-    private static MutableComponent buildCurrentBackupList(
-            List<BackupDetail> entries,
-            int requestedPage,
-            boolean canRestore) {
-        CurrentBackupListModel.Page page = CurrentBackupListModel.create(
-                entries,
-                requestedPage,
-                ZoneId.systemDefault());
-        MutableComponent result = Component.empty().append(Component.translatableWithFallback(
-                "minebackup.message.list_current_backups.title",
-                "Current-world backups · %s total",
-                page.totalEntries()).withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD));
-
-        if (page.rows().isEmpty()) {
-            result.append("\n").append(Component.translatableWithFallback(
-                    "minebackup.message.list_current_backups.empty", "This world has no backups yet.")
-                    .withStyle(ChatFormatting.GRAY));
-        } else {
-            for (int i = 0; i < page.rows().size(); i++) {
-                var row = page.rows().get(i);
-                var entry = Component.empty();
-                if (canRestore) entry.append(currentRestoreButton(row)).append("  ");
-                entry.append(currentBackupLabel(row));
-                result.append(i == 0 ? "\n" : "\n\n").append(backupHover(entry, row.fileName()));
-            }
-        }
-
-        if (page.totalPages() > 1) {
-            result.append("\n\n");
-            if (page.hasPrevious()) {
-                result.append(pageLink("minebackup.message.list_current_backups.previous",
-                        "[Previous]", page.currentPage() - 1)).append("  ");
-            }
-            result.append(Component.translatableWithFallback("minebackup.message.list_current_backups.page",
-                    "Page %s/%s", page.currentPage(), page.totalPages()).withStyle(ChatFormatting.GRAY));
-            if (page.hasNext()) {
-                result.append("  ").append(pageLink("minebackup.message.list_current_backups.next",
-                        "[Next]", page.currentPage() + 1));
-            }
-        }
-        return result;
-    }
-
-    private static MutableComponent currentBackupLabel(CurrentBackupListModel.Row row) {
+    static MutableComponent currentBackupLabel(CurrentBackupListModel.Row row) {
         var label = Component.empty()
                 .append(row.timeLabel().withStyle(row.text().timestamp().isPresent()
                         ? ChatFormatting.WHITE : ChatFormatting.GRAY));
@@ -570,22 +501,6 @@ public final class Command {
     private static MutableComponent backupHover(MutableComponent entry, String fileName) {
         return fileName.isEmpty() ? entry : entry.withStyle(style ->
                 style.withHoverEvent(new HoverEvent.ShowText(Component.literal(fileName))));
-    }
-
-    private static MutableComponent currentRestoreButton(CurrentBackupListModel.Row row) {
-        return Component.translatableWithFallback("minebackup.message.list_current_backups.restore", "[Restore]")
-                .withStyle(style -> style.withColor(ChatFormatting.AQUA)
-                        .withClickEvent(new ClickEvent.RunCommand(row.restoreCommand())));
-    }
-
-    private static MutableComponent pageLink(String translationKey, String fallback, int targetPage) {
-        String command = "/mb list backups current " + targetPage;
-        return Component.translatableWithFallback(translationKey, fallback).withStyle(style -> style
-                .withColor(ChatFormatting.AQUA)
-                .withUnderlined(true)
-                .withClickEvent(new ClickEvent.RunCommand(command))
-                .withHoverEvent(new HoverEvent.ShowText(
-                        Component.translatableWithFallback(translationKey, fallback))));
     }
 
     private static int executeRestoreConfirm(CommandSourceStack source) {
@@ -708,7 +623,7 @@ public final class Command {
         sendOperationFailure(source, result.failure());
     }
 
-    private static void sendOperationFailure(
+    static void sendOperationFailure(
             CommandSourceStack source,
             Optional<OperationFailure> failure) {
         failure.ifPresent(value -> MineBackup.LOGGER.warn("MineBackup operation failed: {}: {}", value.code(), value.message()));

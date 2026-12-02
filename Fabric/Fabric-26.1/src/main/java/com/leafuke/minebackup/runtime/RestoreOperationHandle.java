@@ -15,6 +15,7 @@ final class RestoreOperationHandle
     boolean announcedCountdown;
     boolean resolvingLatest;
     String pinnedRef;
+    com.leafuke.minebackup.interop.InteropClient.Binding selectedBinding;
     private boolean submissionStarted;
 
     boolean claimSubmission() {

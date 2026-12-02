@@ -221,10 +221,17 @@ class InteropClientTest {
             assertEquals(a, link.preference().pinned());
             assertEquals(b.key(), link.preference().last());
             var previous = link.world();
+            var clickedBinding = link.binding();
             link.enter(path, false);
             assertEquals("connected", link.refresh().get().code());
             assertTrue(link.preference().fixed());
             assertEquals(a, link.binding().choice().key());
+            for (String kind : java.util.List.of("cloudUpload", "cloudHistoryPull", "restore")) {
+                var failure = assertThrows(ExecutionException.class, () ->
+                        link.submit(clickedBinding, UUID.randomUUID(), kind, null, object("backupRef", "selected")).get());
+                assertInstanceOf(InteropWire.Rejection.class, failure.getCause());
+                assertEquals("stale_binding", ((InteropWire.Rejection)failure.getCause()).code());
+            }
             assertEquals("stale_binding", link.choose(previous, InteropClient.Selection.SESSION, b.key()).get().code());
             names.set(java.util.List.of("B"));
             assertEquals("preferred_unavailable", link.refresh().get().code());

@@ -65,6 +65,21 @@ public interface MineBackupApi {
                 result.failure()));
     }
 
+    /** Empty branch selects the active branch, or the source catalog on older backends. */
+    default CompletionStage<BackupView> listBackupView(String callerId, Optional<BranchRef> branch) {
+        return java.util.concurrent.CompletableFuture.completedFuture(BackupView.failed(
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
+
+    default CloudOperationHandle uploadBackup(String callerId, BackupReference backup) {
+        return CloudOperationHandle.unsupported(callerId);
+    }
+
+    /** Pulls the bound project's history metadata. Completion does not imply local payload availability. */
+    default CloudOperationHandle pullCloudHistory(String callerId) {
+        return CloudOperationHandle.unsupported(callerId);
+    }
+
     /** Read branches for the current source, or preview one exact tip without issuing a world operation. */
     default CompletionStage<BranchCatalogResult> listCurrentBranches(BranchCatalogRequest request) {
         java.util.Objects.requireNonNull(request);

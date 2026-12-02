@@ -379,7 +379,8 @@ public final class InteropClient implements AutoCloseable {
                     if (!refs.add(string(t, "targetRef"))) throw new Rejection("target_ambiguous");
                     if (!Set.of("world", "container").contains(string(t, "scope"))) throw new Rejection("target_unverified");
                     var targetCapabilities = new HashSet<>(caps);
-                    if (!t.has("branchCheckout") || !bool(t, "branchCheckout")) targetCapabilities.remove("branchCheckout");
+                    for (String feature : List.of("branchCheckout", "branchBackupCatalog", "cloudUpload", "cloudHistoryPull"))
+                        if (!t.has(feature) || !bool(t, feature)) targetCapabilities.remove(feature);
                     candidates.add(
                             new Choice(
                                     endpoint,
@@ -893,7 +894,7 @@ public final class InteropClient implements AutoCloseable {
                     JsonObject req = filters.deepCopy();
                     req.addProperty("view", view);
                     boolean backups = view.equals("backups");
-                    boolean branches = view.equals("branches") || view.equals("branch");
+                    boolean branches = view.equals("branches") || view.equals("branch") || view.equals("branchBackups");
                     long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
                     long remainingBytes = BACKUP_CATALOG_BYTE_BUDGET;
                     var items = new JsonArray();

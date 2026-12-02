@@ -99,6 +99,9 @@ public final class FailureMessages {
     public static Component detail(OperationFailure failure, String operation) {
         String key = failure.message();
         return switch (key) {
+            case "cloud_unavailable" -> BackupBrowser.tr("unavailable");
+            case "cloud_operation_failed" -> BackupBrowser.tr("operation_failed");
+            case "history_conflict" -> BackupBrowser.tr("history_conflict");
             case "stale_branch", "branch_direct_source_required", "branch_workspace_unavailable",
                     "branch_mapping_required", "branch_unavailable", "working_state_conflict", "prepare_required" ->
                     Component.translatable("minebackup.checkout.state." + key);

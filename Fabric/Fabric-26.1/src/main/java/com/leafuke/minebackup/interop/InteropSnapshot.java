@@ -43,7 +43,7 @@ public record InteropSnapshot(
 
     public static InteropSnapshot parse(JsonObject o) throws IOException {
         UUID op = uuid(o, "operationId");
-        String kind = one(o, "kind", "backup", "backupAll", "restore", "checkout", "setImportance");
+        String kind = one(o, "kind", "backup", "backupAll", "restore", "checkout", "setImportance", "cloudUpload", "cloudHistoryPull");
         String target = string(o, "targetRef");
         long rev = integer(o, "rev", 1, 9_007_199_254_740_991L);
         String state = one(o, "state", "queued", "running", "unresolved", "finished");
@@ -101,6 +101,7 @@ public record InteropSnapshot(
         }
         Action step = null;
         if (o.has("step")) {
+            if (kind.equals("cloudUpload") || kind.equals("cloudHistoryPull")) throw new IOException("invalid_cloud_step");
             var s = o.getAsJsonObject("step");
             String action = one(s, "kind", "saveAndFreeze", "thaw", "saveAndExit", "open");
             one(s, "status", "pending", "claimed");

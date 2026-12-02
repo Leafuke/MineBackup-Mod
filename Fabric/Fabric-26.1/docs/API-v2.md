@@ -5,6 +5,13 @@ unreleased v1 API and deliberately exposes no Minecraft, Fabric, KnotLink, or
 chat component types. Completion callbacks are not guaranteed to run on a game
 thread.
 
+When several verified projects cover a world and it has no current selection,
+`backupCurrent` and `backupProtectedCurrent` complete as rejected with
+`OperationFailure.Code.TARGET_SELECTION_REQUIRED`. This condition does not
+reserve an operation or schedule a retry. An administrator can select or pin a
+project through the game settings or server commands. A later request uses the
+selection. Scheduled backups keep their usual interval.
+
 Current-world mutations require a connected signal channel before submission.
 Operation completion is bounded; a timeout is a failed, unconfirmed result, not
 proof that the backend stopped or that an archive is safe. Hot-backup timeout
@@ -61,12 +68,28 @@ Stable slot arguments are:
 
 ## Read-only queries
 
-`listCurrentBackups` participates in the current-world operation gate and
-returns `BUSY` during backup or restore. The current FolderRewind protocol
-provides only archive names. MineBackup best-effort parses standard FolderRewind
-file names to populate `createdAt` and `comment`; integrations must tolerate
-absent metadata for legacy or unrecognized names. Catalog order is undefined.
-Unsafe backend names fail the entire result with `PROTOCOL_ERROR`.
+Fabric 26.1 reads the bound target's v3 backup catalog. Use the exact
+`BackupId` for restore or protection. The adapter exposes the catalog label
+in `BackupEntry.comment()` and the creation time when supplied. Catalog order
+is undefined. A folder-copy target can complete without an archive ID.
+
+`listCurrentBackupDetails(BackupCatalogRequest)` is the read-only catalog
+method for callers that need the original history comment. It returns a
+`CompletionStage<BackupCatalogDetailsResult>` with the same outcomes and
+failures as the existing catalog. Each `BackupDetail` contains the exact
+`BackupId` plus optional `createdAt`, `comment`, and `label` fields. A
+present empty comment means the backend supplied an empty comment.
+`label` is the complete archive name or backend display name. The default
+implementation provides only ID and time from the existing catalog.
+Require a build that exposes this method or probe for the method when
+supporting older builds. Callers schedule game-thread work from the
+asynchronous completion. Entry order is unspecified. The catalog reports a
+failure when its combined pages exceed the runtime's read budget.
+
+In a feedback template the backup argument contains the exact reference when
+available. The default chat message looks up its display name within the same
+backend and target. If the name is unavailable, chat identifies the value as a
+backup ID. A catalog lookup only reads metadata.
 
 `runtimeStatus()` reports the environment, current operation, read-only
 automatic-backup schedule, dedicated restore availability, and the last
@@ -156,7 +179,7 @@ FolderRewind uses `BACKUP;protect=true`, `MARK_IMPORTANT`, and `GET_IMPORTANCE`.
 
 New methods have default unsupported implementations. An old JAR may not contain the new types at all: check method availability before loading an adapter that references them, as Time-Machine does. The same 3.4.0 number does not prove support.
 
-The public ID is still the backend filename. Backend compaction can replace or collide filenames; this change neither fixes that limitation nor provides permanent return tickets. No new branch/history-graph API is introduced.
+The public ID is still the backend filename. Backend compaction can replace or collide filenames; this change neither fixes that limitation nor provides permanent return tickets.
 
 
 ## 3.4.0 companion build: per-request countdown and cached discovery
@@ -175,3 +198,44 @@ Capabilities share a world/connection-scoped cache with protected backup operati
 `BackendCapabilitiesResult.generation()` distinguishes refreshed sessions even when the manifest is identical. The original four-argument constructor remains available (generation zero). A preview and confirmation should require the same generation and declarations. `BackendCapabilitiesRequest` preserves its original one-argument constructor. Signal disconnect/reconnect invalidates the cache; if the desktop backend changes without a detectable transport change, use explicit refresh.
 
 The mod version and API major remain 3.4.0 and 2. Old same-version JARs may lack these additions. Probe method presence before using a typed countdown adapter; do not infer support from the version number.
+
+## Fabric 26.1 branch checkout
+
+The current FolderRewind binding must be a single world in a version-history project. Discover both Java methods and the backend declarations `LIST_BRANCHES` and `CHECKOUT`. Other API v2 implementations may return `UNSUPPORTED`. Addons that also load against older JARs must isolate references to the new types until their presence is established.
+
+`listCurrentBranches(BranchCatalogRequest.list(caller))` returns the project, source, active branch/update IDs and immutable branch entries. Names are for display. Keep the selected entry's `BranchTip`, which includes the backend domain, managed target, branch ID and update ID. Preview that exact tip when the player selects it. For a concrete manual integration, the following three methods can be called from a development addon's list, preview and confirmation controls respectively.
+
+```java
+import com.leafuke.minebackup.api.v2.*;
+import java.util.concurrent.CompletionStage;
+
+final class TravelBranches {
+    private static final String CALLER = "timemachine:branch";
+
+    static CompletionStage<BranchCatalogResult> list() {
+        return MineBackupApi.getInstance().listCurrentBranches(BranchCatalogRequest.list(CALLER));
+    }
+
+    static CompletionStage<BranchCatalogResult> preview(BranchEntry entry) {
+        return MineBackupApi.getInstance().listCurrentBranches(
+                BranchCatalogRequest.preview(CALLER, entry.tip().orElseThrow()));
+    }
+
+    static OperationHandle<BranchCheckoutResult> confirm(BranchSelection selection) {
+        return MineBackupApi.getInstance().checkoutCurrentBranch(
+                BranchCheckoutRequest.create(CALLER, selection));
+    }
+}
+```
+
+Check `failure()` before reading entries. Show the preview's branch, target version and whether preparation is required. Empty or multi-tip branches have no selectable tip. Blocked previews have no selection. An already-current preview can be dismissed immediately. For a real switch, invoke `confirm` only after the player confirms in the caller's UI. Keep the exact selection received from the preview. Callbacks can run on a worker thread: dispatch UI actions to the game thread.
+
+Persist `selection.tip().branch().domainId()` and `handle.id()` outside the world before it closes if the caller needs to observe the operation after JVM restart. `RESTART_HANDOFF_ACCEPTED` means the Sidecar owns the next step. Query `observeOperation(domainId, operationId)` for the actual disk result, branch tip, reopen status and successor handshake (`handoffConfirmed`). `SWITCHED_REJOIN_FAILED` records a successful branch change followed by a failed or unconfirmed return. `UNCONFIRMED` requires observing the same operation. A stale preview requires renewed user selection and confirmation. Branch checkout uses FolderRewind's independent safety snapshots to protect unbacked changes.
+
+### Fabric 26.1 cloud tasks and branch-scoped backup catalogs
+
+`listBackupView(callerId, Optional.empty())` selects the active branch on a capable host. Pass a `BranchRef` from `listCurrentBranches` to inspect another branch. Check `failure()` first. The result includes its scope, active and viewed branch identities, divergence, revision and entries. Each entry identifies the backend domain, source and backup, with local presence and readiness reported separately. Earlier hosts return a flat or source-wide view. An explicit branch requires branch catalog support.
+
+Pass an entry's `reference()` to `uploadBackup(callerId, reference)`. Call `pullCloudHistory(callerId)` to merge the bound project's remote history metadata. A cloud handle exposes `accepted()`, `completion()` and its operation ID. Capture `linkedDomainId()` when submitting so that `observeOperation(domain, operationId)` can read the original receipt. Terminal cloud snapshots carry `cloudResult()`. First-generation upload results distinguish archive publication, auxiliary metadata and history index publication. Pull results use backend-native units, with optional counters for duplicates and unmatched entries. Dispatch game callbacks on the game thread.
+
+Probe `LIST_BRANCH_BACKUPS`, `CLOUD_UPLOAD` and `CLOUD_HISTORY_PULL` separately. Existing catalog methods retain their original source-wide semantics and earlier API implementations return unsupported for the new methods.

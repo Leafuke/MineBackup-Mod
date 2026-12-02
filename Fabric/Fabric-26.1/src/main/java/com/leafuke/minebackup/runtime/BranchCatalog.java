@@ -16,11 +16,15 @@ import java.util.concurrent.CompletableFuture;
 
 final class BranchCatalog {
     static OperationFailure unavailable(InteropRequests gateway, InteropClient.Binding binding) {
+        return unavailable(gateway, binding, false);
+    }
+
+    private static OperationFailure unavailable(InteropRequests gateway, InteropClient.Binding binding, boolean browsing) {
         if (binding == null) return gateway.unavailableBackup();
         if (binding.id() == null) return new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
         if (!binding.choice().scope().equals("world"))
             return new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "branch_direct_source_required");
-        if (!binding.choice().capabilities().contains("branchCheckout"))
+        if (!binding.choice().capabilities().contains("branchCheckout") && !(browsing && binding.choice().capabilities().contains("branchBackupCatalog")))
             return new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option");
         return null;
     }
@@ -32,10 +36,13 @@ final class BranchCatalog {
     static CompletableFuture<BranchCatalogResult> read(InteropRequests gateway, BranchCatalogRequest request) {
         var client = gateway.client();
         var b = client.binding();
-        var failure = unavailable(gateway, b);
+        var failure = unavailable(gateway, b, request.tip().isEmpty());
         if (failure != null) return CompletableFuture.completedFuture(BranchCatalogResult.failed(failure));
         var filter = InteropWire.object("sessionId", b.world().session(), "bindingId", b.id(), "targetRef", b.choice().target());
         filter.addProperty("limit", 12);
+        if (request.tip().isEmpty() && b.choice().capabilities().contains("branchBackupCatalog")
+                && (request.browseOnly() || !b.choice().capabilities().contains("branchCheckout")))
+            filter.addProperty("browseOnly", true);
         if (request.tip().isPresent()) {
             var tip = request.tip().get();
             if (!matches(tip.branch(), b)) return CompletableFuture.completedFuture(BranchCatalogResult.failed(

@@ -1,5 +1,9 @@
 package com.leafuke.minebackup.runtime;
 
+import com.leafuke.minebackup.api.v2.BackupView;
+import com.leafuke.minebackup.api.v2.BackupReference;
+import com.leafuke.minebackup.api.v2.CloudOperationHandle;
+import com.leafuke.minebackup.api.v2.BranchRef;
 import com.leafuke.minebackup.api.v2.BranchCatalogRequest;
 import com.leafuke.minebackup.api.v2.BranchCatalogResult;
 import com.leafuke.minebackup.api.v2.BranchCheckoutRequest;
@@ -95,6 +99,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         }
 
                         @Override public void receiptMissing(UUID id, InteropClient.Binding origin, String kind, String target) {
+                            if (kind.equals("cloudUpload") || kind.equals("cloudHistoryPull")) { cloud.uncertain(id); return; }
                             if (kind.equals("setImportance")) return;
                             var chat = chatFor(id, origin, target, kind.equals("backupAll"));
                             if (chat != null) chat.unknown(InteropSnapshot.changesWorld(kind));
@@ -103,6 +108,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         public void unconfirmed(UUID id, boolean restore) {
                             OperationChat chat = chatForUnconfirmed(id);
                             if (chat != null) chat.unknown(restore);
+                            cloud.uncertain(id);
                             operations.unconfirmed(id);
                             knotLink.unconfirmed(id);
                         }
@@ -148,6 +154,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             () -> this.dedicatedServer,
             () -> Config.get().restore().countdownSeconds(),
             countdownListener());
+    private final CloudOperations cloud = new CloudOperations(knotLink, coordinator);
     private final AutoSaveController autoSave = new AutoSaveController();
     private final HotSaveCoordinator<MinecraftServer> hotSave =
             new HotSaveCoordinator<>(autoSave, coordinator, System::nanoTime);
@@ -427,6 +434,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         } catch (RuntimeException failure) {
             MineBackup.LOGGER.warn("Could not display operation {}", s.operation(), failure);
         }
+        cloud.observe(s);
         knotLink.observed(s);
         operations.observe(s);
     }
@@ -762,6 +770,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             }
         }
         automaticBackups.close();
+        cloud.close();
         operations.close();
         link.close();
 
@@ -781,6 +790,14 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                         id,
                                         Optional.empty(),
                                         Optional.of(KnotLinkCommunicationException.failure(err)));
+                            Optional<com.leafuke.minebackup.api.v2.CloudOperationResult> cloudResult = Optional.empty();
+                            if (s.result() != null && Set.of("cloudUpload", "cloudHistoryPull").contains(s.kind())) {
+                                try { cloudResult = Optional.of(CloudOperations.result(s, null)); }
+                                catch (java.io.IOException | IllegalArgumentException invalid) {
+                                    return new com.leafuke.minebackup.api.v2.LinkedOperationStatus(domain, id, Optional.empty(),
+                                            Optional.of(new OperationFailure(OperationFailure.Code.PROTOCOL_ERROR, "invalid_message")));
+                                }
+                            }
                             return new com.leafuke.minebackup.api.v2.LinkedOperationStatus(
                                     domain,
                                     id,
@@ -803,7 +820,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                                     Optional.ofNullable(s.followUp()),
                                                     s.branchId() == null ? Optional.empty() : Optional.of(new com.leafuke.minebackup.api.v2.BranchTip(
                                                             new com.leafuke.minebackup.api.v2.BranchRef(domain, s.target(), s.branchId()), s.branchUpdateId())),
-                                                    s.handoffConfirmed())),
+                                                    s.handoffConfirmed(), cloudResult)),
                                     Optional.empty());
                         });
     }
@@ -845,6 +862,26 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             com.leafuke.minebackup.api.v2.BackupProtectionRequest request) { return operations.protection(request, false).completion(); }
 
     @Override
+    public CompletionStage<BackupView> listBackupView(String callerId, Optional<BranchRef> branch) {
+        com.leafuke.minebackup.api.v2.CallerId.normalize(callerId);
+        return BackupViews.read(knotLink, java.util.Objects.requireNonNull(branch));
+    }
+
+    @Override
+    public CloudOperationHandle uploadBackup(String callerId, BackupReference backup) {
+        return cloud.start(callerId, java.util.Objects.requireNonNull(backup), link.binding());
+    }
+
+    @Override
+    public CloudOperationHandle pullCloudHistory(String callerId) {
+        return cloud.start(callerId, null, link.binding());
+    }
+
+    public CloudOperationHandle cloudSelected(String callerId, BackupReference backup, InteropClient.Binding expected) {
+        return cloud.start(callerId, backup, expected);
+    }
+
+    @Override
     public CompletionStage<BranchCatalogResult> listCurrentBranches(BranchCatalogRequest request) {
         return BranchCatalog.read(knotLink, java.util.Objects.requireNonNull(request)).thenApply(result -> {
             if (!dedicatedServer || request.tip().isEmpty() || result.entries().stream().noneMatch(entry ->
@@ -865,6 +902,10 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
 
     @Override
     public OperationHandle<RestoreResult> restoreCurrent(RestoreRequest request) {
+        return restoreSelected(request, null);
+    }
+
+    public OperationHandle<RestoreResult> restoreSelected(RestoreRequest request, InteropClient.Binding expected) {
         if (dedicatedServer && operationsAvailable) {
             DedicatedRestoreManager.Availability availability = dedicatedRestore.availability(
                     Config.get().dedicatedRestore(),
@@ -876,7 +917,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                         availability.reason());
             }
         }
-        var handle = operations.restoreCurrent(request);
+        var handle = operations.restoreCurrent(request, expected);
         rememberLocal(handle);
         return handle;
     }

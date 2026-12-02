@@ -53,13 +53,16 @@ public final class BackupCatalogParser {
     static List<BackupDetail> parseInterop(JsonArray rows) {
         var entries = new ArrayList<BackupDetail>(rows.size());
         for (var item : rows) {
-            var row = item.getAsJsonObject();
-            var ref = BackupId.of(string(row, "backupRef")
-                    .orElseThrow(() -> new IllegalArgumentException("Missing backup reference")));
-            var createdAt = string(row, "createdAt").flatMap(BackupCatalogParser::parseInstant);
-            entries.add(new BackupDetail(ref, createdAt, string(row, "comment"), string(row, "label")));
+            entries.add(detail(item.getAsJsonObject()));
         }
         return List.copyOf(entries);
+    }
+
+    static BackupDetail detail(JsonObject row) {
+        var ref = BackupId.of(string(row, "backupRef")
+                .orElseThrow(() -> new IllegalArgumentException("Missing backup reference")));
+        var createdAt = string(row, "createdAt").flatMap(BackupCatalogParser::parseInstant);
+        return new BackupDetail(ref, createdAt, string(row, "comment"), string(row, "label"));
     }
 
     public static Optional<Instant> archiveTimestamp(String label, ZoneId zoneId) {

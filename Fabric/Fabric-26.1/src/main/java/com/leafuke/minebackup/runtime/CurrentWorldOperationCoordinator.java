@@ -503,6 +503,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     InternalRestoreHandle restoreCurrent(RestoreRequest request) {
+        return restoreCurrent(request, null);
+    }
+
+    InternalRestoreHandle restoreCurrent(RestoreRequest request, com.leafuke.minebackup.interop.InteropClient.Binding expected) {
         Objects.requireNonNull(request, "request");
         restoreCommand(UUID.randomUUID(), request).serialize();
         RestoreOperationHandle handle;
@@ -523,6 +527,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
             if (interop != null) {
                 var binding = interop.client().binding();
+                if (expected != null && expected != binding)
+                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
                 if (binding != null && binding.id() == null) {
                     return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
                 }
@@ -542,6 +548,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                     : OperationPhase.COUNTING_DOWN;
             restoreGeneration++;
             handle = new RestoreOperationHandle(UUID.randomUUID(), request, initial);
+            handle.selectedBinding = expected;
             handle.bindControls(
                     () -> remaining(handle),
                     () -> confirm(handle),
@@ -957,6 +964,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                 failRestore(handle, OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
                 return;
             }
+            if (handle.selectedBinding != null && interop.client().binding() != handle.selectedBinding) {
+                failRestore(handle, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+                return;
+            }
             startSession(handle, true);
             if (active != handle || handle.phase().isTerminal()) return;
         }
@@ -964,7 +975,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
         KnotLinkRequest command = restoreCommand(handle.id(), handle.request());
         if (handle.pinnedRef != null) command.field("file", handle.pinnedRef);
-        safeQuery(command).whenComplete((response, error) -> {
+        var submission = handle.selectedBinding == null ? safeQuery(command) : interop.query(command, handle.selectedBinding);
+        submission.whenComplete((response, error) -> {
             if (error != null) {
                 OperationFailure failure = KnotLinkCommunicationException.failure(error);
                 if (awaitUncertainSubmission(handle, failure)) return;

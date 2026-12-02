@@ -90,19 +90,22 @@ public final class CommandSuggestions {
 
     public static CompletableFuture<Suggestions> suggestCurrentBackups(
             CommandSourceStack source, SuggestionsBuilder builder) {
+        return suggestCurrentBackups(source, builder, CommandCapability.RESTORE);
+    }
+
+    static CompletableFuture<Suggestions> suggestCurrentBackups(CommandSourceStack source,
+            SuggestionsBuilder builder, CommandCapability capability) {
         var binding = MineBackup.knotLink().client().binding();
-        return MineBackup.api()
-                .listCurrentBackupDetails(BackupCatalogRequest.create("minebackup:command"))
-                .toCompletableFuture()
-                .handle((result, error) -> {
-                    if (error != null) {
-                        MineBackup.LOGGER.debug("Unable to query current backup suggestions", error);
-                        return builder.build();
-                    }
-                    if (result.outcome() != BackupCatalogResult.Outcome.SUCCESS) {
-                        return builder.build();
-                    }
-                    return currentBackupSuggestions(builder, result, ZoneId.systemDefault());
+        if (binding == null || !Command.canSeeCurrentCatalog(source, binding, capability)
+                || capability == CommandCapability.CLOUD_UPLOAD && !binding.choice().capabilities().contains("cloudUpload"))
+            return builder.buildFuture();
+        return MineBackup.api().listBackupView("minebackup:command", java.util.Optional.empty())
+                .toCompletableFuture().handle((view, error) -> {
+                    if (error != null || view.failure().isPresent()) return builder.build();
+                    var entries = view.entries().stream().filter(entry -> entry.ready())
+                            .map(com.leafuke.minebackup.api.v2.BackupView.Entry::detail).toList();
+                    return currentBackupSuggestions(builder, new BackupCatalogDetailsResult(
+                            BackupCatalogResult.Outcome.SUCCESS, entries, java.util.Optional.empty()), ZoneId.systemDefault());
                 })
                 .thenCompose(suggestions -> {
                     if (suggestions.isEmpty()) {
@@ -110,7 +113,7 @@ public final class CommandSuggestions {
                     }
                     var empty = new Suggestions(suggestions.getRange(), List.of());
                     return source.getServer().submit(() ->
-                                    Command.canSeeCurrentCatalog(source, binding, CommandCapability.RESTORE)
+                                    Command.canSeeCurrentCatalog(source, binding, capability)
                                             ? suggestions : empty)
                             .completeOnTimeout(empty, 1, TimeUnit.SECONDS);
                 });

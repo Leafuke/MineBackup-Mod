@@ -19,6 +19,9 @@ public final class CommandHelpRegistry {
             entry(CommandCapability.BACKUP, "backup", "[comment]", "minebackup.help.summary.backup_current", "/mb backup before_boss"),
             entry(CommandCapability.RESTORE, "restore", "[file]", "minebackup.help.summary.restore_current",
                     "/mb restore version-78"),
+            entry(CommandCapability.CLOUD_UPLOAD, "cloud upload", "[backup]", "minebackup.cloud.help_upload", "/mb cloud upload"),
+            entry(CommandCapability.CLOUD_UPLOAD, "cloud status", "<domain> <operation>", "minebackup.cloud.help_status", "/mb cloud status <domain> <operation>"),
+            entry(CommandCapability.CLOUD_HISTORY_PULL, "cloud sync-history", "", "minebackup.cloud.help_pull", "/mb cloud sync-history"),
             entry(CommandCapability.RESTORE, "confirm", "", "minebackup.help.summary.restore_confirm", "/mb confirm"),
             entry(CommandCapability.RESTORE, "stop", "", "minebackup.help.summary.restore_stop", "/mb stop"),
             entry(CommandCapability.TARGET_BACKUP, "target backup", "<config_id> <folder> [comment]",
@@ -121,6 +124,8 @@ public final class CommandHelpRegistry {
     }
 
     private static boolean visible(HelpEntry entry, Predicate<CommandCapability> allowed) {
+        if (entry.path().equals("cloud status"))
+            return allowed.test(CommandCapability.CLOUD_UPLOAD) || allowed.test(CommandCapability.CLOUD_HISTORY_PULL);
         return allowed.test(entry.capability())
                 && (!entry.path().startsWith("status ") || allowed.test(CommandCapability.BROWSE));
     }

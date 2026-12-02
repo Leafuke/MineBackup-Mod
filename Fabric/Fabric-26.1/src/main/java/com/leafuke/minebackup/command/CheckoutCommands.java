@@ -182,7 +182,7 @@ final class CheckoutCommands {
         return tr("state." + entry.state().name().toLowerCase(Locale.ROOT));
     }
 
-    private static void preview(CommandSourceStack source, BranchEntry entry) {
+    static void preview(CommandSourceStack source, BranchEntry entry) {
         if (entry.tip().isEmpty()) { source.sendFailure(state(entry)); return; }
         var menu = open(source, CommandCapability.RESTORE);
         MineBackup.api().listCurrentBranches(BranchCatalogRequest.preview(Command.callerId(source), entry.tip().get()))

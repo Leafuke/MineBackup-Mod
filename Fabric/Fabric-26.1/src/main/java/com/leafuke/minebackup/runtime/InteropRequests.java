@@ -44,7 +44,11 @@ public final class InteropRequests implements KnotLinkGateway {
     }
 
     public CompletableFuture<KnotLinkResponse> query(KnotLinkRequest request) {
-        var b = client.binding();
+        return query(request, client.binding());
+    }
+
+    CompletableFuture<KnotLinkResponse> query(KnotLinkRequest request, InteropClient.Binding b) {
+        if (b != client.binding()) return CompletableFuture.completedFuture(error("stale_binding"));
         if (b == null) return CompletableFuture.completedFuture(error(client.status().code()));
         var p = request.parameters();
         String target = (String) p.getOrDefault("folder", b.choice().target());
@@ -118,7 +122,7 @@ public final class InteropRequests implements KnotLinkGateway {
                     if (kind.equals("MARK_IMPORTANT")) {
                         var result = new CompletableFuture<KnotLinkResponse>();
                         marks.put(id, result);
-                        client.submit(id, taskKind, target, opts)
+                        client.submit(b, id, taskKind, target, opts)
                                 .whenComplete(
                                         (ignored, err) -> {
                                             if (err != null) {
@@ -128,7 +132,7 @@ public final class InteropRequests implements KnotLinkGateway {
                                         });
                         yield result;
                     }
-                    yield client.submit(id, taskKind, target, opts)
+                    yield client.submit(b, id, taskKind, target, opts)
                             .thenApply(
                                     receipt ->
                                             new KnotLinkResponse(
@@ -237,6 +241,11 @@ public final class InteropRequests implements KnotLinkGateway {
         if (b.id() != null && caps.contains("branchCheckout")) {
             cmds.put("LIST_BRANCHES", new BackendCapabilitiesResult.Command(Map.of()));
             cmds.put("CHECKOUT", new BackendCapabilitiesResult.Command(Map.of()));
+        }
+        if (b.id() != null) {
+            if (caps.contains("branchBackupCatalog")) cmds.put("LIST_BRANCH_BACKUPS", new BackendCapabilitiesResult.Command(Map.of()));
+            if (caps.contains("cloudUpload")) cmds.put("CLOUD_UPLOAD", new BackendCapabilitiesResult.Command(Map.of()));
+            if (caps.contains("cloudHistoryPull")) cmds.put("CLOUD_HISTORY_PULL", new BackendCapabilitiesResult.Command(Map.of()));
         }
         if (caps.contains("catalog"))
             cmds.put("LIST_BACKUPS", new BackendCapabilitiesResult.Command(Map.of()));

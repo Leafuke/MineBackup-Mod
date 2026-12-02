@@ -68,6 +68,16 @@ public final class MineBackup implements ModInitializer {
         return RUNTIME.backupSelected(request, binding);
     }
 
+    public static com.leafuke.minebackup.api.v2.CloudOperationHandle cloudSelected(String callerId,
+            com.leafuke.minebackup.api.v2.BackupReference backup, InteropClient.Binding binding) {
+        return RUNTIME.cloudSelected(callerId, backup, binding);
+    }
+
+    public static OperationHandle<com.leafuke.minebackup.api.v2.RestoreResult> restoreSelected(
+            com.leafuke.minebackup.api.v2.RestoreRequest request, InteropClient.Binding binding) {
+        return RUNTIME.restoreSelected(request, binding);
+    }
+
     public static MineBackupApi api() {
         return RUNTIME;
     }
