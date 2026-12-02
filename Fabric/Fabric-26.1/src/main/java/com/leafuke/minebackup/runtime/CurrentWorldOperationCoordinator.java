@@ -1,7 +1,10 @@
 package com.leafuke.minebackup.runtime;
 
+import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
 import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
 import com.leafuke.minebackup.api.v2.BackupCatalogResult;
+import com.leafuke.minebackup.api.v2.BackupDetail;
+import com.leafuke.minebackup.api.v2.BackupEntry;
 import com.leafuke.minebackup.api.v2.BackupId;
 import com.leafuke.minebackup.api.v2.BackupProtectionRequest;
 import com.leafuke.minebackup.api.v2.BackupProtectionResult;
@@ -18,15 +21,19 @@ import com.leafuke.minebackup.api.v2.RestoreCancelResult;
 import com.leafuke.minebackup.api.v2.RestoreExecutionPolicy;
 import com.leafuke.minebackup.api.v2.RestoreRequest;
 import com.leafuke.minebackup.api.v2.RestoreResult;
+import com.leafuke.minebackup.interop.InteropWire;
 import com.leafuke.minebackup.knotlink.KnotLinkCommunicationException;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkRequest;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkResponse;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -571,45 +578,11 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request) {
         Objects.requireNonNull(request, "request");
         if (interop != null) {
-            var binding = interop.client().binding();
-            if (binding == null)
-                return java.util.concurrent.CompletableFuture.completedFuture(
-                        BackupCatalogResult.failed(
-                                BackupCatalogResult.Outcome.FAILED,
-                                new OperationFailure(
-                                        OperationFailure.Code.NO_ACTIVE_SERVER, "stale_binding")));
-            return interop.client()
-                    .catalog(
-                            "backups",
-                            com.leafuke.minebackup.interop.InteropWire.object(
-                                    "targetRef", binding.choice().target()))
-                    .handle(
-                            (rows, error) -> {
-                                if (error != null)
-                                    return BackupCatalogResult.failed(
-                                            BackupCatalogResult.Outcome.FAILED,
-                                            KnotLinkCommunicationException.failure(error));
-                                var entries =
-                                        new java.util.ArrayList<
-                                                com.leafuke.minebackup.api.v2.BackupEntry>();
-                                for (var item : rows) {
-                                    var row = item.getAsJsonObject();
-                                    entries.add(
-                                            new com.leafuke.minebackup.api.v2.BackupEntry(
-                                                    BackupId.of(row.get("backupRef").getAsString()),
-                                                    row.has("createdAt")
-                                                            ? Optional.of(
-                                                                    java.time.Instant.parse(
-                                                                            row.get("createdAt")
-                                                                                    .getAsString()))
-                                                            : Optional.empty(),
-                                                    java.util.OptionalLong.empty(),
-                                                    row.has("label") && row.get("label").isJsonPrimitive()
-                                                            ? Optional.of(row.get("label").getAsString())
-                                                            : Optional.empty()));
-                                }
-                                return BackupCatalogResult.success(entries);
-                            });
+            return listCurrentBackupDetails(request).thenApply(result -> new BackupCatalogResult(
+                    result.outcome(),
+                    result.entries().stream().map(entry -> new BackupEntry(
+                            entry.backupId(), entry.createdAt(), OptionalLong.empty(), entry.label())).toList(),
+                    result.failure()));
         }
         CatalogOperationHandle handle;
         synchronized (this) {
@@ -666,6 +639,52 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                     finishHandle(handle, phase, result);
                 });
         return handle.completion();
+    }
+
+    CompletionStage<BackupCatalogDetailsResult> listCurrentBackupDetails(BackupCatalogRequest request) {
+        Objects.requireNonNull(request, "request");
+        if (interop == null) {
+            return listCurrentBackups(request).thenApply(result -> new BackupCatalogDetailsResult(
+                    result.outcome(),
+                    result.entries().stream().map(entry -> new BackupDetail(
+                            entry.backupId(), entry.createdAt(), Optional.empty(),
+                            Optional.of(entry.backupId().value()))).toList(),
+                    result.failure()));
+        }
+        var client = interop.client();
+        if (client.world() == null) {
+            return CompletableFuture.completedFuture(catalogFailure(
+                    new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "No active Minecraft server")));
+        }
+        var binding = client.binding();
+        if (binding == null) {
+            return CompletableFuture.completedFuture(catalogFailure(interop.unavailableBackup()));
+        }
+        if (binding.id() == null) {
+            return CompletableFuture.completedFuture(catalogFailure(
+                    new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "target_not_found")));
+        }
+        return client.catalog(binding, "backups", InteropWire.object("targetRef", binding.choice().target()))
+                .handle((rows, error) -> {
+                    if (error != null) {
+                        return catalogFailure(KnotLinkCommunicationException.failure(error));
+                    }
+                    if (client.binding() != binding) {
+                        return catalogFailure(
+                                new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "stale_binding"));
+                    }
+                    try {
+                        return new BackupCatalogDetailsResult(BackupCatalogResult.Outcome.SUCCESS,
+                                BackupCatalogParser.parseInterop(rows), Optional.empty());
+                    } catch (IllegalArgumentException | IllegalStateException exception) {
+                        return catalogFailure(
+                                new OperationFailure(OperationFailure.Code.PROTOCOL_ERROR, "Invalid backup catalog"));
+                    }
+                });
+    }
+
+    private static BackupCatalogDetailsResult catalogFailure(OperationFailure failure) {
+        return new BackupCatalogDetailsResult(BackupCatalogResult.Outcome.FAILED, List.of(), Optional.of(failure));
     }
 
     InternalRestoreHandle rejectRestoreRequest(

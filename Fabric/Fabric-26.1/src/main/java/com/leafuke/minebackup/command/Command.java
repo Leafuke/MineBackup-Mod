@@ -3,7 +3,7 @@ package com.leafuke.minebackup.command;
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
 import com.leafuke.minebackup.api.v2.BackupCatalogResult;
-import com.leafuke.minebackup.api.v2.BackupEntry;
+import com.leafuke.minebackup.api.v2.BackupDetail;
 import com.leafuke.minebackup.api.v2.BackupRequest;
 import com.leafuke.minebackup.api.v2.BackupResult;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
@@ -91,7 +91,8 @@ public final class Command {
                                 source, CommandCapability.RESTORE))
                         .executes(context -> executeRestoreCurrent(context.getSource(), null))
                         .then(Commands.argument("file", StringArgumentType.string())
-                                .suggests((context, builder) -> CommandSuggestions.suggestCurrentBackups(builder))
+                                .suggests((context, builder) ->
+                                        CommandSuggestions.suggestCurrentBackups(context.getSource(), builder))
                                 .executes(context -> executeRestoreCurrent(
                                         context.getSource(),
                                         StringArgumentType.getString(context, "file")))))
@@ -287,6 +288,14 @@ public final class Command {
         return source.getPlayer() == null ? source : source.getPlayer().createCommandSourceStack();
     }
 
+    static boolean canSeeCurrentCatalog(
+            CommandSourceStack source, InteropClient.Binding binding, CommandCapability capability) {
+        var player = source.getPlayer();
+        return MineBackup.knotLink().client().binding() == binding
+                && (player == null || source.getServer().getPlayerList().getPlayer(player.getUUID()) == player)
+                && CommandPermissions.canUse(currentSource(source), capability);
+    }
+
     private static boolean live(CommandSourceStack source, InteropClient.World origin, boolean manage) {
         var player = source.getPlayer();
         return MineBackup.knotLink().client().isCurrentWorld(origin)
@@ -445,30 +454,46 @@ public final class Command {
                 .field("config_id", configId)
                 .field("folder", folder);
         return execute(source, request, response -> {
-            MutableComponent result = Component.translatable(
-                    "minebackup.message.list_backups.title",
-                    configId,
-                    folder);
+            var title = Component.translatable("minebackup.message.list_backups.title", configId, folder)
+                    .withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD);
+            var result = Component.empty().append(title);
             var rows = CommandSuggestions.rows(response.data());
             if (rows.isEmpty()) result.append(Component.translatable("minebackup.message.list.empty"));
-            for (var row : rows) result.append(Component.translatable("minebackup.message.list_backups.entry",
-                    row.get("label").getAsString(), row.get("backupRef").getAsString()));
+            boolean first = true;
+            for (var row : rows) {
+                String name = CurrentBackupListModel.fileName(row.get("label").getAsString());
+                var reference = Component.literal(row.get("backupRef").getAsString()).withStyle(ChatFormatting.GRAY);
+                var entry = Component.translatableWithFallback("minebackup.message.list_backups.row", "%s  ·  ID %s",
+                        Component.literal(name).withStyle(ChatFormatting.WHITE), reference).withStyle(ChatFormatting.GRAY);
+                result.append(first ? "\n" : "\n\n").append(backupHover(entry, name));
+                first = false;
+            }
             source.sendSuccess(() -> result, false);
         });
     }
 
     private static int executeListCurrentBackups(CommandSourceStack source, int page) {
+        var link = MineBackup.knotLink().client();
+        var world = link.world();
+        var binding = link.binding();
         MineBackup.api()
-                .listCurrentBackups(BackupCatalogRequest.create(callerId(source)))
+                .listCurrentBackupDetails(BackupCatalogRequest.create(callerId(source)))
                 .whenComplete((result, error) ->
                         source.getServer().executeIfPossible(() -> {
+                            boolean success = error == null && result.outcome() == BackupCatalogResult.Outcome.SUCCESS;
+                            var current = link.binding();
+                            if (!link.isCurrentWorld(world)
+                                    || (current != binding && (success || current != null))
+                                    || !canSeeCurrentCatalog(source, current, CommandCapability.BROWSE)) {
+                                return;
+                            }
                             if (error != null) {
                                 MineBackup.LOGGER.warn("Unable to list current-world backups", error);
                                 source.sendFailure(
                                         FailureMessages.message(error));
                                 return;
                             }
-                            if (result.outcome() != BackupCatalogResult.Outcome.SUCCESS) {
+                            if (!success) {
                                 sendOperationFailure(source, result.failure());
                                 return;
                             }
@@ -477,7 +502,7 @@ public final class Command {
                                             result.entries(),
                                             page,
                                             CommandPermissions.canUse(
-                                                    source,
+                                                    currentSource(source),
                                                     CommandCapability.RESTORE));
                             source.sendSuccess(() -> message, false);
                         }));
@@ -485,84 +510,79 @@ public final class Command {
     }
 
     private static MutableComponent buildCurrentBackupList(
-            List<BackupEntry> entries,
+            List<BackupDetail> entries,
             int requestedPage,
             boolean canRestore) {
         CurrentBackupListModel.Page page = CurrentBackupListModel.create(
                 entries,
                 requestedPage,
                 ZoneId.systemDefault());
-        MutableComponent result = Component.translatable(
+        MutableComponent result = Component.empty().append(Component.translatableWithFallback(
                 "minebackup.message.list_current_backups.title",
-                page.currentPage(),
-                page.totalPages(),
-                page.totalEntries());
+                "Current-world backups · %s total",
+                page.totalEntries()).withStyle(ChatFormatting.WHITE, ChatFormatting.BOLD));
 
         if (page.rows().isEmpty()) {
-            result.append(Component.translatable("minebackup.message.list.empty"));
+            result.append("\n").append(Component.translatableWithFallback(
+                    "minebackup.message.list_current_backups.empty", "This world has no backups yet.")
+                    .withStyle(ChatFormatting.GRAY));
         } else {
-            for (CurrentBackupListModel.Row row : page.rows()) {
-                result.append(Component.literal("\n §7- "));
-                result.append(currentBackupLabel(row));
-                if (canRestore) {
-                    result.append(Component.literal(" "));
-                    result.append(currentRestoreButton(row));
-                }
+            for (int i = 0; i < page.rows().size(); i++) {
+                var row = page.rows().get(i);
+                var entry = Component.empty();
+                if (canRestore) entry.append(currentRestoreButton(row)).append("  ");
+                entry.append(currentBackupLabel(row));
+                result.append(i == 0 ? "\n" : "\n\n").append(backupHover(entry, row.fileName()));
             }
         }
 
-        result.append(Component.literal("\n "));
-        result.append(pageLink(
-                "minebackup.message.list_current_backups.previous",
-                page.currentPage() - 1,
-                page.hasPrevious()));
-        result.append(Component.translatable(
-                "minebackup.message.list_current_backups.page",
-                page.currentPage(),
-                page.totalPages()));
-        result.append(pageLink(
-                "minebackup.message.list_current_backups.next",
-                page.currentPage() + 1,
-                page.hasNext()));
+        if (page.totalPages() > 1) {
+            result.append("\n\n");
+            if (page.hasPrevious()) {
+                result.append(pageLink("minebackup.message.list_current_backups.previous",
+                        "[Previous]", page.currentPage() - 1)).append("  ");
+            }
+            result.append(Component.translatableWithFallback("minebackup.message.list_current_backups.page",
+                    "Page %s/%s", page.currentPage(), page.totalPages()).withStyle(ChatFormatting.GRAY));
+            if (page.hasNext()) {
+                result.append("  ").append(pageLink("minebackup.message.list_current_backups.next",
+                        "[Next]", page.currentPage() + 1));
+            }
+        }
         return result;
     }
 
     private static MutableComponent currentBackupLabel(CurrentBackupListModel.Row row) {
-        MutableComponent label;
-        Component name = row.comment().<Component>map(Component::literal)
-                .orElseGet(() -> Component.translatable("minebackup.message.backup_ref", row.fileName()));
-        if (row.timestamp().isPresent())
-            label = Component.translatable("minebackup.message.list_current_backups.entry", row.timestamp().get(), name);
-        else label = name.copy();
-        return label.withStyle(style -> style.withHoverEvent(new HoverEvent.ShowText(
-                Component.translatable(
-                        "minebackup.message.list_current_backups.file_hover",
-                        row.fileName()))));
+        var label = Component.empty()
+                .append(row.timeLabel().withStyle(row.text().timestamp().isPresent()
+                        ? ChatFormatting.WHITE : ChatFormatting.GRAY));
+        String comment = row.chatComment();
+        if (!comment.isEmpty()) {
+            label.append(Component.literal("  ·  ").withStyle(ChatFormatting.GRAY))
+                    .append(Component.literal(comment).withStyle(ChatFormatting.GRAY));
+        }
+        return label.append(Component.literal(row.suffix()).withStyle(ChatFormatting.GRAY));
+    }
+
+    private static MutableComponent backupHover(MutableComponent entry, String fileName) {
+        return fileName.isEmpty() ? entry : entry.withStyle(style ->
+                style.withHoverEvent(new HoverEvent.ShowText(Component.literal(fileName))));
     }
 
     private static MutableComponent currentRestoreButton(CurrentBackupListModel.Row row) {
-        return Component.translatable("minebackup.message.list_current_backups.restore")
-                .withStyle(style -> style
-                        .withColor(ChatFormatting.GREEN)
-                        .withUnderlined(true)
-                        .withClickEvent(new ClickEvent.RunCommand(row.restoreCommand()))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.translatable(
-                                "minebackup.message.list_current_backups.restore_hover",
-                                row.comment().orElse(row.fileName())))));
+        return Component.translatableWithFallback("minebackup.message.list_current_backups.restore", "[Restore]")
+                .withStyle(style -> style.withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent.RunCommand(row.restoreCommand())));
     }
 
-    private static MutableComponent pageLink(String translationKey, int targetPage, boolean enabled) {
-        MutableComponent link = Component.translatable(translationKey);
-        if (!enabled) {
-            return link.withStyle(ChatFormatting.DARK_GRAY);
-        }
+    private static MutableComponent pageLink(String translationKey, String fallback, int targetPage) {
         String command = "/mb list backups current " + targetPage;
-        return link.withStyle(style -> style
+        return Component.translatableWithFallback(translationKey, fallback).withStyle(style -> style
                 .withColor(ChatFormatting.AQUA)
                 .withUnderlined(true)
                 .withClickEvent(new ClickEvent.RunCommand(command))
                 .withHoverEvent(new HoverEvent.ShowText(
-                        Component.translatable(translationKey))));
+                        Component.translatableWithFallback(translationKey, fallback))));
     }
 
     private static int executeRestoreConfirm(CommandSourceStack source) {

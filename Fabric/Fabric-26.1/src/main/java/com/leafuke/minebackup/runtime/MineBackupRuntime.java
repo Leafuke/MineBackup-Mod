@@ -2,6 +2,7 @@ package com.leafuke.minebackup.runtime;
 
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.api.v2.AutoBackupState;
+import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
 import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
 import com.leafuke.minebackup.api.v2.BackupCatalogResult;
 import com.leafuke.minebackup.api.v2.BackupRequest;
@@ -908,6 +909,11 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return operations.listCurrentBackups(request);
     }
 
+    @Override
+    public CompletionStage<BackupCatalogDetailsResult> listCurrentBackupDetails(BackupCatalogRequest request) {
+        return operations.listCurrentBackupDetails(request);
+    }
+
     private final BackendQueries sharedBackendQueries =
             new BackendQueries(
                     knotLink::query,
@@ -975,11 +981,16 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             @Override
             public void onStarted(InternalRestoreHandle handle, int seconds) {
                 if (handle instanceof RestoreOperationHandle restore) restore.announcedCountdown = true;
+                var presentation = operations.activePresentation();
                 feedback.optional(
-                        operations.activePresentation(),
+                        presentation,
                         MessageSlot.RESTORE_COUNTDOWN_STARTED,
                         Component.translatable("minebackup.message.restore.countdown.started", seconds),
                         seconds);
+                if (presentation.feedbackPolicy() != com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED
+                        && presentation.template(MessageSlot.RESTORE_COUNTDOWN_STARTED).isEmpty()) {
+                    announceRestoreBackup(handle);
+                }
             }
 
             @Override
@@ -1026,6 +1037,32 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                     feedback.broadcast(Component.translatable("minebackup.message.restore.countdown.submitting"));
             }
         };
+    }
+
+    private void announceRestoreBackup(InternalRestoreHandle handle) {
+        MinecraftServer owner = server;
+        var binding = link.binding();
+        String reference = operations.requestedBackup(handle.id());
+        if (owner == null || binding == null || reference.isBlank()) {
+            return;
+        }
+        link.backupName(binding, binding.choice().target(), reference).thenAccept(name ->
+                owner.executeIfPossible(() -> {
+                    if (owner != server || link.binding() != binding
+                            || handle.phase() != com.leafuke.minebackup.api.v2.OperationPhase.COUNTING_DOWN
+                            || operations.activeRestore().orElse(null) != handle) {
+                        return;
+                    }
+                    Component message = Component.translatableWithFallback(
+                            "minebackup.message.restore.countdown.backup", "Backup selected for restore: %s",
+                            Component.literal(name.isBlank() ? reference : name));
+                    owner.sendSystemMessage(message);
+                    for (var player : owner.getPlayerList().getPlayers()) {
+                        if (CommandPermissions.canUse(player.createCommandSourceStack(), CommandCapability.RESTORE)) {
+                            player.sendSystemMessage(message);
+                        }
+                    }
+                }));
     }
 
     private static MutableComponent actionLink(String translationKey, String command) {

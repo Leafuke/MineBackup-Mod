@@ -2,10 +2,13 @@ package com.leafuke.minebackup.api.v2;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -114,6 +117,22 @@ class ApiValueTypesTest {
     }
 
     private static MineBackupApi legacyApi(RuntimeStatus status) {
+        return legacyApi(status, BackupCatalogResult.success(List.of()));
+    }
+
+    @Test
+    void defaultDetailsMethodKeepsLegacyReferenceAndTimeWithoutReinterpretingTheLabel() {
+        BackupId id = BackupId.of("ref");
+        var createdAt = Optional.of(Instant.parse("2026-12-01T05:34:14Z"));
+        var legacy = legacyApi(null, BackupCatalogResult.success(List.of(
+                new BackupEntry(id, createdAt, OptionalLong.empty(), Optional.of("archive.7z")))));
+        var result = legacy.listCurrentBackupDetails(BackupCatalogRequest.create("test:catalog"))
+                .toCompletableFuture().join();
+        assertEquals(BackupCatalogResult.Outcome.SUCCESS, result.outcome());
+        assertEquals(List.of(new BackupDetail(id, createdAt, Optional.empty(), Optional.empty())), result.entries());
+    }
+
+    private static MineBackupApi legacyApi(RuntimeStatus status, BackupCatalogResult catalog) {
         return new MineBackupApi() {
             @Override
             public int apiVersion() {
@@ -132,7 +151,7 @@ class ApiValueTypesTest {
 
             @Override
             public CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request) {
-                throw new UnsupportedOperationException();
+                return CompletableFuture.completedFuture(catalog);
             }
 
             @Override

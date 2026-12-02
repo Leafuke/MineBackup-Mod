@@ -54,6 +54,17 @@ public interface MineBackupApi {
 
     CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request);
 
+    /** Reads the current world's backup metadata. The returned ID can be used for restore. */
+    default CompletionStage<BackupCatalogDetailsResult> listCurrentBackupDetails(BackupCatalogRequest request) {
+        return listCurrentBackups(request).thenApply(result -> new BackupCatalogDetailsResult(
+                result.outcome(),
+                result.entries().stream()
+                        .map(entry -> new BackupDetail(entry.backupId(), entry.createdAt(),
+                                Optional.empty(), Optional.empty()))
+                        .toList(),
+                result.failure()));
+    }
+
     RuntimeStatus runtimeStatus();
 
     default CompletionStage<BackendCapabilitiesResult> backendCapabilities(BackendCapabilitiesRequest request) {

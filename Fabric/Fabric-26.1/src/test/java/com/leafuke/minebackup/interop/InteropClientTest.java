@@ -351,6 +351,54 @@ class InteropClientTest {
     }
 
     @Test
+    void keepsNamesFromAReadCatalogBeyondTheRestoreFallbackWindow() throws Exception {
+        var pages = new AtomicInteger();
+        try (var link = client((inst, type, body, timeout) -> {
+            if (!type.equals("catalog")) return business(inst, type, body, timeout);
+            pages.incrementAndGet();
+            int offset = body.has("cursor") ? Integer.parseInt(string(body, "cursor")) : 0;
+            var items = new JsonArray();
+            for (int i = offset; i < offset + 100; i++) {
+                items.add(object("backupRef", "ref-" + i, "label", "archive-" + i + ".7z"));
+            }
+            var result = object("items", items);
+            if (offset < 1300) result.addProperty("nextCursor", Integer.toString(offset + 100));
+            return result;
+        })) {
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            assertEquals("connected", link.refresh().get(5, TimeUnit.SECONDS).code());
+            var active = link.binding();
+            assertEquals(1400, link.catalog(active, "backups", object("targetRef", "target"))
+                    .get(5, TimeUnit.SECONDS).size());
+            assertEquals("archive-850.7z", link.backupName(active, "target", "ref-850")
+                    .get(5, TimeUnit.SECONDS));
+            assertEquals(14, pages.get(), "The displayed archive name should require no second catalog read");
+        }
+    }
+
+    @Test
+    void rejectsAHeavyCatalogAcrossIndividuallySmallPages() throws Exception {
+        var pages = new AtomicInteger();
+        String longComment = "x".repeat(128 * 1024);
+        try (var link = client((inst, type, body, timeout) -> {
+            if (!type.equals("catalog")) return business(inst, type, body, timeout);
+            int page = pages.incrementAndGet();
+            var items = new JsonArray();
+            items.add(object("backupRef", "ref-" + page, "label", "archive.7z", "comment", longComment));
+            var result = object("items", items);
+            if (page < 64) result.addProperty("nextCursor", Integer.toString(page));
+            return result;
+        })) {
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            assertEquals("connected", link.refresh().get(5, TimeUnit.SECONDS).code());
+            var read = link.catalog("backups", object("targetRef", "target"));
+            var failure = assertThrows(ExecutionException.class, () -> read.get(5, TimeUnit.SECONDS));
+            assertEquals("oversized_catalog", failure.getCause().getMessage());
+            assertTrue(pages.get() < 64, "Stop reading as soon as the accumulated catalog exceeds its budget");
+        }
+    }
+
+    @Test
     void legacyChoiceIsHistoryOnlyAndAnUnverifiedScanCannotSelect() throws Exception {
         var complete = new AtomicBoolean(true);
         try (var link = client((inst, type, body, timeout) -> {

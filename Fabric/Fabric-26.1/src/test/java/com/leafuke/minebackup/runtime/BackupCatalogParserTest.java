@@ -1,5 +1,6 @@
 package com.leafuke.minebackup.runtime;
 
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -52,5 +53,32 @@ class BackupCatalogParserTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> BackupCatalogParser.parseLegacy("safe.7z;../escape.7z"));
+    }
+
+    @Test
+    void preservesOriginalCommentSeparatelyFromTheLabelAndAcceptsOldCatalogs() {
+        var rows = JsonParser.parseString("""
+                [{"backupRef":"full-ref","label":"archive.7z","comment":"   updated [note]   ",
+                  "createdAt":"2026-12-01T05:34:14.1234567+00:00"},
+                 {"backupRef":"older","label":"legacy.7z"},
+                 {"backupRef":"unknown","label":"unknown.7z","comment":"","createdAt":"invalid"}]
+                """).getAsJsonArray();
+        var entries = BackupCatalogParser.parseInterop(rows);
+        assertEquals("archive.7z", entries.getFirst().label().orElseThrow());
+        assertEquals("   updated [note]   ", entries.getFirst().comment().orElseThrow());
+        assertEquals(Instant.parse("2026-12-01T05:34:14.123456700Z"), entries.getFirst().createdAt().orElseThrow());
+        assertTrue(entries.get(1).comment().isEmpty());
+        assertTrue(entries.get(1).createdAt().isEmpty());
+        assertEquals("", entries.getLast().comment().orElseThrow());
+        assertTrue(entries.getLast().createdAt().isEmpty());
+    }
+
+    @Test
+    void readsTimestampsFromMineBackupArchiveFormatsWithoutChangingLegacyApiParsing() {
+        var zone = ZoneId.of("Asia/Shanghai");
+        String name = "[Smart][2026-12-01_13-34-14]World [note]-1234.tar";
+        assertEquals(Instant.parse("2026-12-01T05:34:14Z"),
+                BackupCatalogParser.archiveTimestamp(name, zone).orElseThrow());
+        assertTrue(BackupCatalogParser.parseLegacy(name, zone).getFirst().createdAt().isEmpty());
     }
 }

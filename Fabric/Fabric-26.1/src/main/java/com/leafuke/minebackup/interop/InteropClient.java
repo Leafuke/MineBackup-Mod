@@ -17,6 +17,9 @@ import java.util.function.BooleanSupplier;
 
 /** Owns route binding and read-only observation. Only submit() may create a backend operation. */
 public final class InteropClient implements AutoCloseable {
+    private static final int MAX_CATALOG_ENTRIES = 16_384;
+    private static final long BACKUP_CATALOG_BYTE_BUDGET = 16 * 1024 * 1024;
+
     public record World(UUID session, Path path, String environment) {}
 
     public record Choice(
@@ -834,9 +837,10 @@ public final class InteropClient implements AutoCloseable {
     }
 
     private record CatalogName(UUID instance, String target, String ref) {}
-    private final Map<CatalogName, String> names = Collections.synchronizedMap(new LinkedHashMap<>() {
+    private final Map<CatalogName, String> names = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<CatalogName, String> entry) {
-            return size() > 512;
+            // Selection can refer to any entry from the most recent catalog read.
+            return size() > MAX_CATALOG_ENTRIES;
         }
     });
 
@@ -886,17 +890,24 @@ public final class InteropClient implements AutoCloseable {
                     if (b == null || binding != b) throw new Rejection("stale_binding");
                     JsonObject req = filters.deepCopy();
                     req.addProperty("view", view);
+                    boolean backups = view.equals("backups");
+                    long remainingBytes = BACKUP_CATALOG_BYTE_BUDGET;
                     var items = new JsonArray();
                     var cursors = new HashSet<String>();
                     do {
                         var body = transport.call(b.endpoint().instance(), "catalog", req, 5000);
                         if (binding != b) throw new Rejection("stale_binding");
+                        if (backups) {
+                            // Bound the combined payload before retaining another page.
+                            remainingBytes -= 3L * body.toString().length();
+                            if (remainingBytes < 0) throw new IOException("oversized_catalog");
+                        }
                         if (!body.has("items")) {
                             items.add(body);
                             break;
                         }
                         var page = body.getAsJsonArray("items");
-                        if (page.size() > 100 || items.size() + page.size() > 16384)
+                        if (page.size() > 100 || items.size() + page.size() > MAX_CATALOG_ENTRIES)
                             throw new IOException("oversized_catalog");
                         items.addAll(page);
                         if (!body.has("nextCursor")) break;
@@ -904,7 +915,7 @@ public final class InteropClient implements AutoCloseable {
                         if (!cursors.add(cursor)) throw new IOException("invalid_cursor");
                         req.addProperty("cursor", cursor);
                     } while (true);
-                    if ((view.equals("backups") || view.equals("latest")) && filters.has("targetRef")) {
+                    if ((backups || view.equals("latest")) && filters.has("targetRef")) {
                         for (var item : items) rememberName(b, string(filters, "targetRef"), item.getAsJsonObject());
                     }
                     return items;
