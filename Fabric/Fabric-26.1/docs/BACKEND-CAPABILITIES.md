@@ -1,4 +1,6 @@
-# 后端能力、连接诊断与恢复取消（MineBackup 3.4.0 / API v2）
+# 后端能力、连接诊断与恢复取消（MineBackup 3.4.0 历史说明）
+
+本文保留 3.4.0 的接口示例及旧联动行为。4.0.0 仍保留 API v2，由当前绑定的 Minecraft 联动 v3 后端提供能力声明，旧路由用于只读诊断。查阅 [4.0.0 联动指南](INTEROP-V3.md)与 [API v2 参考](API-v2.md)。
 
 八个主模组维护目标统一实现这些方法；`API_VERSION` 保持 2。接口默认实现返回 `UNSUPPORTED`，旧 API 实现仍可加载。所有公共类型位于 `com.leafuke.minebackup.api.v2`，不引用 Minecraft 或加载器类型。异步回调不保证游戏线程，UI 和游戏操作须自行调度。
 

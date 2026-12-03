@@ -201,12 +201,20 @@ public final class InteropRequests implements KnotLinkGateway {
     }
 
     public CompletableFuture<BackendCapabilitiesResult> capabilities() {
-        var b = client.binding();
-        if (b == null)
-            return CompletableFuture.completedFuture(
-                    BackendCapabilitiesResult.unavailable(
-                            BackendCapabilitiesResult.Outcome.UNAVAILABLE, client.status().code()));
-        var caps = b.choice().capabilities();
+        return capabilities(false);
+    }
+
+    public CompletableFuture<BackendCapabilitiesResult> capabilities(boolean refresh) {
+        return client.capabilitySnapshot(refresh).thenApply(InteropRequests::projectCapabilities);
+    }
+
+    private static BackendCapabilitiesResult projectCapabilities(InteropClient.CapabilitySnapshot snapshot) {
+        var choice = snapshot.choice();
+        if (choice == null) {
+            return BackendCapabilitiesResult.unavailable(
+                    BackendCapabilitiesResult.Outcome.UNAVAILABLE, snapshot.detail());
+        }
+        var caps = choice.capabilities();
         var cmds = new LinkedHashMap<String, BackendCapabilitiesResult.Command>();
         if (caps.contains("backup")) {
             var params = new LinkedHashMap<String, BackendCapabilitiesResult.Parameter>();
@@ -238,11 +246,11 @@ public final class InteropRequests implements KnotLinkGateway {
         if (caps.contains("importance"))
             for (var cmd : List.of("GET_IMPORTANCE", "MARK_IMPORTANT"))
                 cmds.put(cmd, new BackendCapabilitiesResult.Command(Map.of()));
-        if (b.id() != null && caps.contains("branchCheckout")) {
+        if (snapshot.bound() && caps.contains("branchCheckout")) {
             cmds.put("LIST_BRANCHES", new BackendCapabilitiesResult.Command(Map.of()));
             cmds.put("CHECKOUT", new BackendCapabilitiesResult.Command(Map.of()));
         }
-        if (b.id() != null) {
+        if (snapshot.bound()) {
             if (caps.contains("branchBackupCatalog")) cmds.put("LIST_BRANCH_BACKUPS", new BackendCapabilitiesResult.Command(Map.of()));
             if (caps.contains("cloudUpload")) cmds.put("CLOUD_UPLOAD", new BackendCapabilitiesResult.Command(Map.of()));
             if (caps.contains("cloudHistoryPull")) cmds.put("CLOUD_HISTORY_PULL", new BackendCapabilitiesResult.Command(Map.of()));
@@ -263,9 +271,8 @@ public final class InteropRequests implements KnotLinkGateway {
                                 "input", Optional.empty(), List.of()));
             cmds.put("RESTORE", new BackendCapabilitiesResult.Command(params));
         }
-        return CompletableFuture.completedFuture(
-                new BackendCapabilitiesResult(
-                        BackendCapabilitiesResult.Outcome.SUCCESS, "3", cmds, ""));
+        return new BackendCapabilitiesResult(
+                BackendCapabilitiesResult.Outcome.SUCCESS, "3", cmds, "", snapshot.generation());
     }
 
     private static JsonObject options(Map<String, Object> p) {

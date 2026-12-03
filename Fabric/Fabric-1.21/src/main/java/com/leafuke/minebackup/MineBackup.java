@@ -1,18 +1,29 @@
 package com.leafuke.minebackup;
 
-import com.leafuke.minebackup.command.Command;
-import com.leafuke.minebackup.api.v2.MineBackupApi;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
+import com.leafuke.minebackup.api.v2.MineBackupApi;
+import com.leafuke.minebackup.api.v2.BackupRequest;
+import com.leafuke.minebackup.api.v2.BackupResult;
+import com.leafuke.minebackup.api.v2.OperationHandle;
+import com.leafuke.minebackup.interop.InteropClient;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork;
+import com.leafuke.minebackup.command.Command;
 import com.leafuke.minebackup.compat.TextEvents;
-import com.leafuke.minebackup.knotlink.KnotLinkClient;
-import com.leafuke.minebackup.runtime.MineBackupRuntime;
 import com.leafuke.minebackup.runtime.AutoBackupUpdateResult;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
+import com.leafuke.minebackup.runtime.InteropRequests;
+import com.leafuke.minebackup.runtime.MineBackupRuntime;
+import com.leafuke.minebackup.runtime.WorldAutomationEdit;
+import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
+import net.minecraft.server.network.ServerPlayerEntity;
 import com.leafuke.minebackup.runtime.RestoreControlResult;
+
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.text.Text;
 import net.minecraft.text.MutableText;
+import net.minecraft.server.world.ServerWorld;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,16 +41,50 @@ public final class MineBackup implements ModInitializer {
     public void onInitialize() {
         CommandRegistrationCallback.EVENT.register(
                 (dispatcher, registryAccess, environment) -> Command.register(dispatcher));
+        Command.registerTicketCleanup();
+        ProjectSettingsNetwork.register();
         RUNTIME.registerEvents();
-        LOGGER.info("MineBackup {} initialized with KnotLink v2.", ModInfo.version());
+        LOGGER.info("MineBackup {} initialized with Minecraft interop v3.", ModInfo.version());
     }
 
-    public static KnotLinkClient knotLink() {
+    public static MineBackupRuntime.ExitPermission openingPermission(java.nio.file.Path root) {
+        return RUNTIME.openingPermission(root);
+    }
+
+    public static InteropRequests knotLink() {
         return RUNTIME.knotLink();
+    }
+
+    public static void trackTarget(java.util.UUID id, net.minecraft.server.command.ServerCommandSource source, String target, String backup) {
+        RUNTIME.trackTarget(id, source, target, backup);
+    }
+
+    public static boolean presented(java.util.UUID operation){return RUNTIME.presented(operation);}
+
+    public static WorldAutomationEdit editAutomation(ServerPlayerEntity player, WorldAutomationEdit base, Settings target) {
+        return RUNTIME.editAutomation(player, base, target);
+    }
+
+    public static OperationHandle<BackupResult> backupSelected(BackupRequest request, InteropClient.Binding binding) {
+        return RUNTIME.backupSelected(request, binding);
+    }
+
+    public static com.leafuke.minebackup.api.v2.CloudOperationHandle cloudSelected(String callerId,
+            com.leafuke.minebackup.api.v2.BackupReference backup, InteropClient.Binding binding) {
+        return RUNTIME.cloudSelected(callerId, backup, binding);
+    }
+
+    public static OperationHandle<com.leafuke.minebackup.api.v2.RestoreResult> restoreSelected(
+            com.leafuke.minebackup.api.v2.RestoreRequest request, InteropClient.Binding binding) {
+        return RUNTIME.restoreSelected(request, binding);
     }
 
     public static MineBackupApi api() {
         return RUNTIME;
+    }
+
+    public static boolean defersRegionWrites(ServerWorld level) {
+        return RUNTIME.defersRegionWrites(level);
     }
 
     public static RestoreControlResult confirmPendingRestore() {
@@ -66,10 +111,6 @@ public final class MineBackup implements ModInitializer {
 
     public static AutomationUpdateResult stopCurrentWorldAutomation() {
         return RUNTIME.stopCurrentWorldAutomation();
-    }
-
-    public static void completeClientRestore(boolean success, String reason) {
-        RUNTIME.completeClientRestore(success, reason);
     }
 
     public static void shutdownClient() {

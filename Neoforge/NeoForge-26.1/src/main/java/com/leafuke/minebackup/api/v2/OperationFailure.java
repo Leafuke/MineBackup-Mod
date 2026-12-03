@@ -31,6 +31,7 @@ public record OperationFailure(Code code, String message) {
         RESPONSE_TIMEOUT,
         CONNECTION_CLOSED,
         CLIENT_CLOSED,
-        QUERY_QUEUE_FULL
+        QUERY_QUEUE_FULL,
+        TARGET_SELECTION_REQUIRED
     }
 }

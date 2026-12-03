@@ -1,6 +1,5 @@
 package com.leafuke.minebackup.command;
 
-import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import net.minecraft.server.command.ServerCommandSource;
@@ -19,23 +18,32 @@ public final class CommandHelpRegistry {
             entry(CommandCapability.BACKUP, "save", "", "minebackup.help.summary.save", "/mb save"),
             entry(CommandCapability.BACKUP, "backup", "[comment]", "minebackup.help.summary.backup_current", "/mb backup before_boss"),
             entry(CommandCapability.RESTORE, "restore", "[file]", "minebackup.help.summary.restore_current",
-                    "/mb restore \"[Full] world backup.7z\""),
+                    "/mb restore version-78"),
+            entry(CommandCapability.CLOUD_UPLOAD, "cloud upload", "[backup]", "minebackup.cloud.help_upload", "/mb cloud upload"),
+            entry(CommandCapability.CLOUD_UPLOAD, "cloud status", "<domain> <operation>", "minebackup.cloud.help_status", "/mb cloud status <domain> <operation>"),
+            entry(CommandCapability.CLOUD_HISTORY_PULL, "cloud sync-history", "", "minebackup.cloud.help_pull", "/mb cloud sync-history"),
             entry(CommandCapability.RESTORE, "confirm", "", "minebackup.help.summary.restore_confirm", "/mb confirm"),
             entry(CommandCapability.RESTORE, "stop", "", "minebackup.help.summary.restore_stop", "/mb stop"),
             entry(CommandCapability.TARGET_BACKUP, "target backup", "<config_id> <folder> [comment]",
                     "minebackup.help.summary.backup_target",
-                    "/mb target backup d34ab6e8 0 before_boss"),
+                    "/mb target backup config-1 world-27 before_boss"),
             entry(CommandCapability.TARGET_RESTORE, "target restore", "<config_id> <folder> <file>",
                     "minebackup.help.summary.restore_target",
-                    "/mb target restore d34ab6e8 0 \"[Full] world backup.7z\""),
+                    "/mb target restore config-1 world-27 version-78"),
+            entry(CommandCapability.BROWSE, "checkout", "", "minebackup.checkout.help_list", "/mb checkout"),
+            entry(CommandCapability.RESTORE, "checkout <branch>", "", "minebackup.checkout.help_switch", "/mb checkout Redstone lab"),
+            entry(CommandCapability.BROWSE, "status", "", "minebackup.help.summary.status", "/mb status"),
+            entry(CommandCapability.TARGET_RESTORE, "status select", "<choice>", "minebackup.help.summary.status_select",
+                    "/mb status select <choice>"),
+            entry(CommandCapability.TARGET_RESTORE, "status fix", "<choice>", "minebackup.help.summary.status_fix", "/mb status fix <choice>"),
+            entry(CommandCapability.TARGET_RESTORE, "status ask", "", "minebackup.help.summary.status_ask", "/mb status ask"),
             entry(CommandCapability.BROWSE, "list configs", "", "minebackup.help.summary.list_configs", "/mb list configs"),
             entry(CommandCapability.BROWSE, "list folders", "<config_id>", "minebackup.help.summary.list_folders",
                     "/mb list folders d34ab6e8"),
             entry(CommandCapability.BROWSE, "list backups", "[current [page] | <config_id> <folder>]",
                     "minebackup.help.summary.list_backups",
                     "/mb list backups"),
-            entry(CommandCapability.AUTOMATION, "auto start", "<minutes> [backup|remind]",
-                    "minebackup.help.summary.auto_start",
+            entry(CommandCapability.AUTOMATION, "auto start", "<minutes> [backup|remind]", "minebackup.help.summary.auto_start",
                     "/mb auto start 30 remind"),
             entry(CommandCapability.AUTOMATION, "auto stop", "", "minebackup.help.summary.auto_stop",
                     "/mb auto stop"),
@@ -52,10 +60,10 @@ public final class CommandHelpRegistry {
             SuggestionsBuilder builder) {
         String remaining = builder.getRemaining().toLowerCase(Locale.ROOT);
         for (HelpEntry entry : ENTRIES) {
-            if (CommandPermissions.canUse(source, entry.capability())
+            if (visible(entry, capability -> CommandPermissions.canUse(source, capability))
                     && entry.path().startsWith(remaining)) {
                 builder.suggest(entry.path(),
-                        new LiteralMessage(Text.translatable(entry.summaryKey()).getString()));
+                        Text.translatable(entry.summaryKey()));
             }
         }
         return CompletableFuture.completedFuture(builder.build());
@@ -64,7 +72,7 @@ public final class CommandHelpRegistry {
     public static Text buildRootHelp(ServerCommandSource source) {
         MutableText text = Text.translatable("minebackup.help.root.title");
         for (HelpEntry entry : ENTRIES) {
-            if (!CommandPermissions.canUse(source, entry.capability())) {
+            if (!visible(entry, capability -> CommandPermissions.canUse(source, capability))) {
                 continue;
             }
             text.append(Text.translatable(
@@ -76,11 +84,9 @@ public final class CommandHelpRegistry {
         return text;
     }
 
-    public static Text buildCommandHelp(
-            ServerCommandSource source,
-            String requestedPath) {
+    public static Text buildCommandHelp(ServerCommandSource source, String requestedPath) {
         HelpEntry entry = find(requestedPath);
-        if (entry == null || !CommandPermissions.canUse(source, entry.capability())) {
+        if (entry == null || !visible(entry, capability -> CommandPermissions.canUse(source, capability))) {
             return Text.translatable("minebackup.help.command.unknown", requestedPath);
         }
 
@@ -112,9 +118,16 @@ public final class CommandHelpRegistry {
 
     static List<String> visiblePaths(Predicate<CommandCapability> allowed) {
         return ENTRIES.stream()
-                .filter(entry -> allowed.test(entry.capability()))
+                .filter(entry -> visible(entry, allowed))
                 .map(HelpEntry::path)
                 .toList();
+    }
+
+    private static boolean visible(HelpEntry entry, Predicate<CommandCapability> allowed) {
+        if (entry.path().equals("cloud status"))
+            return allowed.test(CommandCapability.CLOUD_UPLOAD) || allowed.test(CommandCapability.CLOUD_HISTORY_PULL);
+        return allowed.test(entry.capability())
+                && (!entry.path().startsWith("status ") || allowed.test(CommandCapability.BROWSE));
     }
 
     private static HelpEntry entry(

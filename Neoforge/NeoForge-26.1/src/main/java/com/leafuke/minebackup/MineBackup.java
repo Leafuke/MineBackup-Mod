@@ -1,21 +1,34 @@
 package com.leafuke.minebackup;
 
-import com.leafuke.minebackup.command.Command;
-import com.leafuke.minebackup.api.v2.MineBackupApi;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
-import com.leafuke.minebackup.client.MineBackupClient;
-import com.leafuke.minebackup.knotlink.KnotLinkClient;
-import com.leafuke.minebackup.runtime.MineBackupRuntime;
+import com.leafuke.minebackup.api.v2.MineBackupApi;
+import com.leafuke.minebackup.api.v2.BackupRequest;
+import com.leafuke.minebackup.api.v2.BackupResult;
+import com.leafuke.minebackup.api.v2.OperationHandle;
+import com.leafuke.minebackup.interop.InteropClient;
+import com.leafuke.minebackup.command.ProjectSettingsNetwork;
+import com.leafuke.minebackup.command.Command;
 import com.leafuke.minebackup.runtime.AutoBackupUpdateResult;
 import com.leafuke.minebackup.runtime.AutomationUpdateResult;
+import com.leafuke.minebackup.runtime.InteropRequests;
+import com.leafuke.minebackup.runtime.MineBackupRuntime;
+import com.leafuke.minebackup.runtime.WorldAutomationEdit;
+import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
+import net.minecraft.server.level.ServerPlayer;
 import com.leafuke.minebackup.runtime.RestoreControlResult;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
+
+import com.leafuke.minebackup.client.MineBackupClient;
+import net.minecraft.server.MinecraftServer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.server.level.ServerLevel;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,28 +43,57 @@ public final class MineBackup {
 
     private static final MineBackupRuntime RUNTIME = new MineBackupRuntime();
 
-    public MineBackup(IEventBus modEventBus, Dist dist) {
-        NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
+    public MineBackup(IEventBus modEventBus, ModContainer container, Dist dist) {
+        NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> Command.register(event.getDispatcher()));
+        Command.registerTicketCleanup();
+        modEventBus.addListener(ProjectSettingsNetwork::register);
         RUNTIME.registerEvents();
-
-        // Initialize client on client dist
-        if (dist.isClient()) {
-            MineBackupClient.initialize();
-        }
-
-        LOGGER.info("MineBackup {} initialized with KnotLink v2.", ModInfo.version());
+        if (dist.isClient()) MineBackupClient.initialize(modEventBus, container);
+        LOGGER.info("MineBackup {} initialized with Minecraft interop v3.", ModInfo.version());
     }
 
-    private void onRegisterCommands(RegisterCommandsEvent event) {
-        Command.register(event.getDispatcher());
+    public static void beforeForcedSave(MinecraftServer server) {
+        RUNTIME.beforeForcedSave(server);
     }
 
-    public static KnotLinkClient knotLink() {
+    public static MineBackupRuntime.ExitPermission openingPermission(java.nio.file.Path root) {
+        return RUNTIME.openingPermission(root);
+    }
+
+    public static InteropRequests knotLink() {
         return RUNTIME.knotLink();
+    }
+
+    public static void trackTarget(java.util.UUID id, net.minecraft.commands.CommandSourceStack source, String target, String backup) {
+        RUNTIME.trackTarget(id, source, target, backup);
+    }
+
+    public static boolean presented(java.util.UUID operation){return RUNTIME.presented(operation);}
+
+    public static WorldAutomationEdit editAutomation(ServerPlayer player, WorldAutomationEdit base, Settings target) {
+        return RUNTIME.editAutomation(player, base, target);
+    }
+
+    public static OperationHandle<BackupResult> backupSelected(BackupRequest request, InteropClient.Binding binding) {
+        return RUNTIME.backupSelected(request, binding);
+    }
+
+    public static com.leafuke.minebackup.api.v2.CloudOperationHandle cloudSelected(String callerId,
+            com.leafuke.minebackup.api.v2.BackupReference backup, InteropClient.Binding binding) {
+        return RUNTIME.cloudSelected(callerId, backup, binding);
+    }
+
+    public static OperationHandle<com.leafuke.minebackup.api.v2.RestoreResult> restoreSelected(
+            com.leafuke.minebackup.api.v2.RestoreRequest request, InteropClient.Binding binding) {
+        return RUNTIME.restoreSelected(request, binding);
     }
 
     public static MineBackupApi api() {
         return RUNTIME;
+    }
+
+    public static boolean defersRegionWrites(ServerLevel level) {
+        return RUNTIME.defersRegionWrites(level);
     }
 
     public static RestoreControlResult confirmPendingRestore() {
@@ -78,10 +120,6 @@ public final class MineBackup {
 
     public static AutomationUpdateResult stopCurrentWorldAutomation() {
         return RUNTIME.stopCurrentWorldAutomation();
-    }
-
-    public static void completeClientRestore(boolean success, String reason) {
-        RUNTIME.completeClientRestore(success, reason);
     }
 
     public static void shutdownClient() {

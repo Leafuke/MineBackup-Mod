@@ -14,6 +14,11 @@ public final class InteropFiles {
     private InteropFiles() {}
 
     public record Endpoint(String product, UUID domain, UUID instance, String label) {
+        public boolean sameProcess(Endpoint other) {
+            return other != null && product.equals(other.product) && domain.equals(other.domain)
+                    && instance.equals(other.instance);
+        }
+
         public String choice() {
             return product + "/" + domain;
         }

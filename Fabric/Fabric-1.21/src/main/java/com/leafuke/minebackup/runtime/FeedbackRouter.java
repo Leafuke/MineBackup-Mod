@@ -13,7 +13,7 @@ import java.util.function.Supplier;
 /**
  * Owns delivery of MineBackup messages to the active server. Keeping delivery
  * behind this boundary lets API requests select a feedback policy without
- * leaking MinecraftClient types into the public API.
+ * leaking Minecraft types into the public API.
  */
 final class FeedbackRouter {
     private final Supplier<MinecraftServer> server;
@@ -27,24 +27,20 @@ final class FeedbackRouter {
         MinecraftServer current = server.get();
         if (current != null) {
             current.execute(() ->
-                    current.getPlayerManager().broadcast(message, false));
+                    broadcastOnServer(current, message));
         }
     }
 
     void broadcastOnServer(MinecraftServer current, Text message) {
         Objects.requireNonNull(current, "current");
         Objects.requireNonNull(message, "message");
-        current.getPlayerManager().broadcast(message, false);
+        if (server.get() == current) current.getPlayerManager().broadcast(message, false);
     }
 
     void optional(OperationPresentation presentation, MessageSlot slot, Text defaultMessage, Object... args) {
         if (presentation.feedbackPolicy() == FeedbackPolicy.CALLER_MANAGED) {
             return;
         }
-        broadcast(resolve(presentation, slot, defaultMessage, args));
-    }
-
-    void mandatory(OperationPresentation presentation, MessageSlot slot, Text defaultMessage, Object... args) {
         broadcast(resolve(presentation, slot, defaultMessage, args));
     }
 

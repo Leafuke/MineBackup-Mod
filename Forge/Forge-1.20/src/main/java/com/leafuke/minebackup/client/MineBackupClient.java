@@ -1,6 +1,7 @@
 package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
+import com.leafuke.minebackup.client.gui.ConfigEntry;
 import com.leafuke.minebackup.config.Config;
 import com.leafuke.minebackup.restore.RestoreSession;
 import com.leafuke.minebackup.update.UpdateChecker;
@@ -9,11 +10,13 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.GameShuttingDownEvent;
+import net.minecraftforge.event.server.ServerStartingEvent;
 
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -23,6 +26,8 @@ public final class MineBackupClient {
     private static boolean updatePromptShown;
 
     public static void initialize() {
+        LinkStatusScreen.registerNetwork();
+        ConfigEntry.register();
         Config.Snapshot config = Config.load();
         ClientHooks.register(new ClientHooks.Handler() {
             @Override
@@ -32,24 +37,11 @@ public final class MineBackupClient {
             }
 
             @Override
-            public void restoreFailed(Component message, java.util.function.BooleanSupplier current) {
-                ClientRejoinController.restoreFailed(Minecraft.getInstance(), message, current);
-            }
-
-            @Override
-            public void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages) {
+            public void showRestoreNotice(Component message, java.util.function.BooleanSupplier current) {
                 Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.requestRejoin(client, info, messages);
-                }
-            }
-
-            @Override
-            public void restoreFailed(Component message) {
-                Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.restoreFailed(client, message);
-                }
+                client.execute(() -> {
+                    if (current.getAsBoolean()) ClientRejoinController.showNotice(client, message);
+                });
             }
         });
 
@@ -68,9 +60,16 @@ public final class MineBackupClient {
             return;
         }
         Minecraft client = Minecraft.getInstance();
+        ConfigEntry.tick(client);
+        WorldOpenGate.tick(client);
         showUpdateMessage(client);
         LanAutoReconnectController.onClientTick(client);
         ClientRejoinController.onClientTick(client);
+    }
+
+    @SubscribeEvent
+    public static void onServerStarting(ServerStartingEvent event) {
+        WorldOpenGate.opened(event.getServer().getWorldPath(LevelResource.ROOT));
     }
 
     @SubscribeEvent

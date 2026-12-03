@@ -1,6 +1,7 @@
 package com.leafuke.minebackup.config;
 
-import com.leafuke.minebackup.MineBackup;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import net.neoforged.fml.loading.FMLPaths;
 
 import java.io.IOException;
@@ -16,6 +17,7 @@ import java.util.Properties;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class Config {
+    private static final Logger LOGGER = LoggerFactory.getLogger("minebackup");
     private static final String CONFIG_FILE = "minebackup.properties";
     private static final String LEGACY_CONFIG_FILE = "minebackup-auto.properties";
 
@@ -39,38 +41,102 @@ public final class Config {
 
     private static final AtomicReference<Snapshot> CURRENT = new AtomicReference<>(defaults());
     private static boolean legacyAutoBackupMigrationPending;
+    private static boolean readable;
 
     private Config() {
     }
 
     public static synchronized Snapshot load() {
-        Path configPath = configPath();
+        return load(configPath());
+    }
+
+    static synchronized Snapshot load(Path configPath) {
+        readable = false;
         if (migrateLegacyConfig(configPath)) {
-            MineBackup.LOGGER.info("Migrated {} to {}", LEGACY_CONFIG_FILE, CONFIG_FILE);
+            LOGGER.info("Migrated {} to {}", LEGACY_CONFIG_FILE, CONFIG_FILE);
         }
-        if (!Files.exists(configPath)) {
+        if (Files.notExists(configPath)) {
             Snapshot defaults = defaults();
             CURRENT.set(defaults);
-            write(defaults);
+            readable = true;
+            write(configPath, defaults);
             return defaults;
         }
 
-        Properties source = new Properties();
-        try (Reader reader = Files.newBufferedReader(configPath, StandardCharsets.UTF_8)) {
-            source.load(reader);
+        try {
+            Properties source = readProperties(configPath);
             Snapshot snapshot = fromProperties(source);
             CURRENT.set(snapshot);
+            readable = true;
             if (!sameKnownValues(source, toProperties(snapshot))) {
-                write(snapshot);
+                write(configPath, snapshot);
             }
             return snapshot;
-        } catch (IOException exception) {
-            MineBackup.LOGGER.error("Failed to load MineBackup config; using defaults for this session", exception);
+        } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.error("Failed to load MineBackup config; using defaults for this session", exception);
             Snapshot defaults = defaults();
             CURRENT.set(defaults);
             return defaults;
         }
     }
+
+    private static Properties readProperties(Path path) throws IOException {
+        Properties source = new Properties();
+        try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+            source.load(reader);
+        }
+        return source;
+    }
+
+    /** Recover the editing baseline without normalizing, creating or moving files. */
+    public static synchronized boolean recoverForEditing() {
+        return recoverForEditing(configPath());
+    }
+
+    static synchronized boolean recoverForEditing(Path path) {
+        if (readable) return true;
+        try {
+            CURRENT.set(fromProperties(readProperties(path)));
+            readable = true;
+            return true;
+        } catch (IOException | IllegalArgumentException exception) {
+            LOGGER.warn("Cannot reread MineBackup configuration", exception);
+            return false;
+        }
+    }
+
+    public static synchronized boolean readable() {
+        return readable;
+    }
+
+    public static synchronized EditResult commit(ConfigDraft draft, boolean hostSettingsAllowed) {
+        return commit(configPath(), draft, hostSettingsAllowed);
+    }
+
+    static synchronized EditResult commit(Path path, ConfigDraft draft, boolean hostSettingsAllowed) {
+        if (!readable) return new EditResult(EditStatus.READ_FAILED, null);
+        Snapshot latest = CURRENT.get();
+        Properties merged = toProperties(latest);
+        for (ConfigField field : draft.changed()) {
+            if (field.hostOnly && !hostSettingsAllowed) return new EditResult(EditStatus.FORBIDDEN, field);
+            String value = field.normalize(draft.value(field));
+            if (value == null) return new EditResult(EditStatus.INVALID, field);
+            String current = merged.getProperty(field.key);
+            if (!current.equals(value) && !current.equals(draft.baseValue(field))) {
+                return new EditResult(EditStatus.CONFLICT, field);
+            }
+            merged.setProperty(field.key, value);
+        }
+        // All patch values are canonical here. Untouched values came from the latest snapshot.
+        Snapshot candidate = fromProperties(merged);
+        if (candidate.equals(latest)) return new EditResult(EditStatus.NO_CHANGES, null);
+        if (!write(path, candidate)) return new EditResult(EditStatus.IO_FAILED, null);
+        CURRENT.set(candidate);
+        return new EditResult(EditStatus.SAVED, null);
+    }
+
+    public enum EditStatus { SAVED, NO_CHANGES, READ_FAILED, FORBIDDEN, INVALID, CONFLICT, IO_FAILED }
+    public record EditResult(EditStatus status, ConfigField field) {}
 
     public static Snapshot get() {
         return CURRENT.get();
@@ -78,7 +144,7 @@ public final class Config {
 
     public static synchronized boolean clearLegacyCurrentWorldAutoBackup() {
         Snapshot updated = CURRENT.get().withAutoBackup(null);
-        if (!write(updated)) {
+        if (!readable || !write(configPath(), updated)) {
             return false;
         }
         CURRENT.set(updated);
@@ -112,17 +178,15 @@ public final class Config {
                 : null;
         Restore restore = new Restore(parseInt(
                 properties.getProperty("restore.countdownSeconds"),
-                RESTORE_COUNTDOWN_SECONDS_DEFAULT,
-                0,
-                MAX_RESTORE_COUNTDOWN_SECONDS));
+                RESTORE_COUNTDOWN_SECONDS_DEFAULT, ConfigField.COUNTDOWN.min, ConfigField.COUNTDOWN.max));
 
         HostReopen hostReopen = new HostReopen(
                 parseBoolean(first(properties, "lan.hostReopen.enabled", "autoReopenLanAfterRestore"),
                         HOST_REOPEN_ENABLED_DEFAULT),
                 parseInt(first(properties, "lan.hostReopen.retryCount", "lanReopenRetryCount"),
-                        HOST_REOPEN_RETRY_COUNT_DEFAULT, 1, 30),
+                        HOST_REOPEN_RETRY_COUNT_DEFAULT, ConfigField.ATTEMPTS.min, ConfigField.ATTEMPTS.max),
                 parseInt(first(properties, "lan.hostReopen.retryIntervalTicks", "lanReopenRetryIntervalTicks"),
-                        HOST_REOPEN_RETRY_INTERVAL_TICKS_DEFAULT, 10, 200),
+                        HOST_REOPEN_RETRY_INTERVAL_TICKS_DEFAULT, ConfigField.HOST_WAIT.min, ConfigField.HOST_WAIT.max),
                 parseBoolean(first(properties, "lan.hostReopen.allowRandomPortFallback",
                                 "lanReopenAllowRandomPortFallback"),
                         HOST_REOPEN_RANDOM_FALLBACK_DEFAULT));
@@ -133,13 +197,13 @@ public final class Config {
                         CLIENT_RECONNECT_ENABLED_DEFAULT),
                 parseInt(first(properties, "lan.clientReconnect.initialDelayTicks",
                                 "lanClientReconnectInitialDelayTicks"),
-                        CLIENT_RECONNECT_INITIAL_DELAY_TICKS_DEFAULT, 40, 600),
+                        CLIENT_RECONNECT_INITIAL_DELAY_TICKS_DEFAULT, ConfigField.DELAY.min, ConfigField.DELAY.max),
                 parseInt(first(properties, "lan.clientReconnect.retryIntervalTicks",
                                 "lanClientReconnectIntervalTicks"),
-                        CLIENT_RECONNECT_RETRY_INTERVAL_TICKS_DEFAULT, 20, 200),
+                        CLIENT_RECONNECT_RETRY_INTERVAL_TICKS_DEFAULT, ConfigField.RETRY.min, ConfigField.RETRY.max),
                 parseInt(first(properties, "lan.clientReconnect.maxDurationTicks",
                                 "lanClientReconnectMaxDurationTicks"),
-                        CLIENT_RECONNECT_MAX_DURATION_TICKS_DEFAULT, 200, 7200));
+                        CLIENT_RECONNECT_MAX_DURATION_TICKS_DEFAULT, ConfigField.LIMIT.min, ConfigField.LIMIT.max));
 
         boolean updateCheckEnabled = parseBoolean(
                 first(properties, "updateCheck.enabled", "enableUpdateCheck"),
@@ -228,8 +292,7 @@ public final class Config {
         return true;
     }
 
-    private static boolean write(Snapshot snapshot) {
-        Path target = configPath();
+    private static boolean write(Path target, Snapshot snapshot) {
         Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
         try {
             Files.createDirectories(target.getParent());
@@ -245,13 +308,13 @@ public final class Config {
             }
             return true;
         } catch (IOException exception) {
-            MineBackup.LOGGER.error("Failed to save MineBackup config", exception);
+            LOGGER.error("Failed to save MineBackup config", exception);
             return false;
         } finally {
             try {
                 Files.deleteIfExists(temporary);
             } catch (IOException exception) {
-                MineBackup.LOGGER.debug("Failed to remove temporary MineBackup config", exception);
+                LOGGER.debug("Failed to remove temporary MineBackup config", exception);
             }
         }
     }
@@ -285,7 +348,7 @@ public final class Config {
         }
     }
 
-    private static Snapshot defaults() {
+    static Snapshot defaults() {
         return new Snapshot(
                 null,
                 new Restore(RESTORE_COUNTDOWN_SECONDS_DEFAULT),
@@ -392,6 +455,10 @@ public final class Config {
             int initialDelayTicks,
             int retryIntervalTicks,
             int maxDurationTicks) {
+        public static boolean allowsFirstAttempt(int delay, int limit) {
+            // Timeout is checked before decrementing the wait or attempting a connection.
+            return limit > delay + 1;
+        }
     }
 
     public enum JoinStatusNotificationMode {

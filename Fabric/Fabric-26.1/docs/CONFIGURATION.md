@@ -1,15 +1,16 @@
-# Fabric 26.1 Configuration and Permissions
+# MineBackup-Mod configuration and permissions
 
-This reference applies only to MineBackup-Mod for Fabric on Minecraft
-26.1-26.1.2. The desktop MineBackup/FolderRewind application has its own
-configuration.
-
-The join-status notification setting introduced in 3.4.1 is also available on
-all other maintained mod targets; each target retains its own permission model.
+This reference covers the eight maintained MineBackup-Mod 4.0.0 builds. Configure
+backup sources, credentials, and cloud providers in the desktop application.
 
 ## In-game settings
 
-In a world, type `/mbconfig` in chat or bind **Open MineBackup settings** in Controls. From the title screen, use the MineBackup configuration entry in Mod Menu. Without Mod Menu, choose **Options → MineBackup Settings**.
+In a world, type `/mbconfig` in chat or assign the unbound **Open MineBackup settings** key in Controls.
+
+| Client loader | Settings entry in the menus |
+| --- | --- |
+| Fabric | MineBackup's entry in Mod Menu when installed, or **Options → MineBackup Settings** without it. |
+| NeoForge and Forge | The MineBackup configuration entry in the loader's mod list. |
 
 Select General, Restore, LAN or Advanced directly. General includes Link status and Current world automation. Hover over a control for its scope and timing. **Defaults** resets the current category in the draft. **Save** applies all edited global categories. **Current world automation** has its own Save and Cancel buttons. Returning from that page preserves the global draft. Use a local world to edit its plan. On another player's LAN or a remote server, your client preferences are editable. Server administrators can use the existing server commands there.
 
@@ -17,7 +18,7 @@ If the global file was unreadable, restore file access and select **Refresh sett
 
 ## Backup project for this world
 
-Open **General → Link status**. The page reads the server’s projects in singleplayer, LAN and dedicated multiplayer. The server checks the same browse and target-restore permissions as `/mb status select`. On older servers use their available commands. Selecting in settings changes the destination without starting a backup.
+Open **General → Link status**. The page reads the server’s projects in singleplayer, LAN and dedicated multiplayer. The server requires browse access to view the projects, and both browse and target-restore access to change the selection. For clients without the settings page, use the commands below. Selecting in settings applies to subsequent requests.
 
 | Command | Effect |
 | --- | --- |
@@ -25,13 +26,13 @@ Open **General → Link status**. The page reads the server’s projects in sing
 | `/mb status fix <choice>` | Use the project automatically across restarts, including scheduled and addon backups. |
 | `/mb status ask` | Clear the fixed choice and ask when several projects match. |
 
-The default asks on the first manual backup of a world session if multiple projects match. Choose in chat within two minutes to continue with the original comment. Players who only have backup permission can retry once an administrator selects. Background requests that require selection end immediately. The normal schedule continues. Existing world preferences appear as last used. The current session belongs to the server, including when individual players reconnect.
+The default asks on the first manual backup of a world session if multiple projects match. Choose in chat within two minutes to continue with the original comment. That choice uses backup, browse, and target-restore access. Players who only have backup permission can retry once an administrator selects. Background requests that require selection end immediately. The normal schedule continues. Existing world preferences appear as last used. The current session belongs to the server, including when individual players reconnect.
 
 ## Files and loading
 
 - Global settings: `config/minebackup.properties`.
 - World automation: `config/minebackup/worlds/<SHA-256>.properties`.
-- Dedicated restore state and helper files: `config/minebackup/restart/`.
+- Dedicated restore state and helper files: `config/minebackup/restart/v3/`.
 
 The client loads global settings at startup. Global settings and the current world's automation file are loaded when the
 Minecraft server starts. In singleplayer, opening a world starts its integrated
@@ -58,7 +59,7 @@ unrelated custom keys in `minebackup.properties`.
 | `updateCheck.enabled` | `true` | `true` or `false` | client | Check for a newer MineBackup-Mod release on client startup. |
 | `dedicatedRestore.mode` | `SIDECAR` | `SIDECAR` or `DISABLED` | dedicated server | Enable safe restore handoff to the bundled restart sidecar. |
 | `dedicatedRestore.restartScript` | empty | path string | dedicated server | Explicit restart script. Empty uses automatic discovery in the server working directory. |
-| `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | integer `1..60` | dedicated server | Time allowed for the sidecar to subscribe before shutdown. |
+| `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | integer `1..60` | dedicated server | Time allowed for the Sidecar to verify the active handoff before shutdown. |
 | `dedicatedRestore.worldReleaseTimeoutSeconds` | `8` | integer `1..120` | dedicated server | Time allowed for world files to become releasable. |
 | `dedicatedRestore.operationTimeoutSeconds` | `3600` | integer `30..86400` | dedicated server | Maximum time for the handed-off restore operation. |
 
@@ -136,19 +137,25 @@ not make such machines restore-safe; it lets a player choose a suitable moment.
 
 ## Permissions
 
-Fabric 26.1 uses native Minecraft permission atoms. The integrated-server world
-owner and the server console are always allowed. Other callers are allowed by
-`minebackup:command/admin`, the specific capability below, or the vanilla
-moderator permission (`OP` level 2) as a compatibility fallback.
+Fabric 1.21.11, Fabric 26.x, and NeoForge 26.1–26.1.2 use native Minecraft permission
+atoms. The integrated-server world owner has access automatically. Other callers
+use `minebackup:command/admin`, the corresponding capability, or vanilla moderator
+permission (OP level 2). The dedicated server console has moderator access.
+
+The Fabric and NeoForge builds for 1.21–1.21.8 and the Forge build for 1.20–1.20.4 authorize the integrated-server
+world owner and use OP level 2 for dedicated server commands. The permission atoms
+below apply to the builds using native nodes.
 
 | Permission atom | Commands |
 |---|---|
 | `minebackup:command/backup` | `/mb save`, `/mb backup` |
 | `minebackup:command/restore` | `/mb checkout <branch>`, `/mb restore`, `/mb confirm`, `/mb stop` |
-| `minebackup:command/browse` | `/mb checkout`, `/mb list configs`, `/mb list folders`, `/mb list backups` |
+| `minebackup:command/browse` | `/mb status`, `/mb checkout`, `/mb list configs`, `/mb list folders`, `/mb list backups` |
 | `minebackup:command/target_backup` | `/mb target backup` |
-| `minebackup:command/target_restore` | `/mb target restore` |
+| `minebackup:command/target_restore` | `/mb target restore` and, with browse access, changing the selected project |
 | `minebackup:command/automation` | `/mb auto start`, `/mb auto stop`, `/mb auto status` |
+| `minebackup:command/cloud_upload` | `/mb cloud upload` and upload receipts |
+| `minebackup:command/cloud_history_pull` | `/mb cloud sync-history` and history-pull receipts |
 | `minebackup:command/admin` | all MineBackup commands |
 
 Help, command discovery, and completion are filtered by capability. Backup list
@@ -181,4 +188,4 @@ name before loading.
 - Exercise both `BACKUP` and `REMIND`, including reminders with no players online.
 - Complete a manual backup and verify `/mb auto status` shows a newly calculated next run.
 
-Use `/mb checkout` to list branches in the current world source. Use `/mb checkout <branch name>` to preview and confirm a switch. Unbacked changes are saved to an independent safety snapshot. Dedicated servers use the configured restore Sidecar and restart script.
+See the [maintained build matrix](MANUAL-MATRIX-zh.md) for per-loader results and the [branch-switch checklist](BRANCH-CHECKOUT-zh.md) for checkout and cloud verification.

@@ -4,59 +4,33 @@ import com.leafuke.minebackup.restore.RestoreSession;
 import net.minecraft.network.chat.Component;
 
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
+/** Client-only screens are reached through this bridge, including while the server is closed. */
 public final class ClientHooks {
-    private static final Handler NO_OP = new Handler() {
-        @Override
-        public void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages) {
-        }
+    private static volatile Handler handler;
 
-        @Override
-        public void restoreFailed(Component message) {
-        }
-    };
-    private static volatile Handler handler = NO_OP;
+    private ClientHooks() {}
 
-    private ClientHooks() {
-    }
-
-    public static void register(Handler value) {
-        handler = Objects.requireNonNull(value, "value");
-    }
-
-    public static void clear() {
-        handler = NO_OP;
-    }
-
-    public static void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages) {
-        handler.requestRejoin(info, messages);
-    }
-
-    public static void restoreFailed(Component message) {
-        handler.restoreFailed(message);
-    }
+    public static void register(Handler value) { handler = Objects.requireNonNull(value); }
+    public static void clear() { handler = null; }
 
     public static void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages,
-            java.util.function.BooleanSupplier current, java.util.function.BiConsumer<Boolean, String> completion) {
-        handler.requestRejoin(info, messages, current, completion);
+            BooleanSupplier current, BiConsumer<Boolean, String> completion) {
+        Handler client = handler;
+        if (client == null) completion.accept(false, "missing_session");
+        else client.requestRejoin(info, messages, current, completion);
     }
 
-    public static void restoreFailed(Component message, java.util.function.BooleanSupplier current) {
-        handler.restoreFailed(message, current);
+    public static void showRestoreNotice(Component message, BooleanSupplier current) {
+        Handler client = handler;
+        if (client != null) client.showRestoreNotice(message, current);
     }
 
     public interface Handler {
-        void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages);
-
-        void restoreFailed(Component message);
-
-        default void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages,
-                java.util.function.BooleanSupplier current, java.util.function.BiConsumer<Boolean, String> completion) {
-            if (current.getAsBoolean()) requestRejoin(info, messages);
-        }
-
-        default void restoreFailed(Component message, java.util.function.BooleanSupplier current) {
-            if (current.getAsBoolean()) restoreFailed(message);
-        }
+        void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages,
+                BooleanSupplier current, BiConsumer<Boolean, String> completion);
+        void showRestoreNotice(Component message, BooleanSupplier current);
     }
 }

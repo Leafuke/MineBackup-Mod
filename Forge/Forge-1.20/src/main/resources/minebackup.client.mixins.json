@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "package": "com.leafuke.minebackup.client.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "minebackup.refmap.json",
+  "client": ["WorldOpenFlowsMixin", "CommandSuggestionsMixin", "CommandSuggestionListMixin"],
+  "injectors": {"defaultRequire": 1}
+}

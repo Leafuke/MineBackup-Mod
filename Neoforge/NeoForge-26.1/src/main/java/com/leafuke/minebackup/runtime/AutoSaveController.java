@@ -1,61 +1,88 @@
 package com.leafuke.minebackup.runtime;
 
 import com.leafuke.minebackup.MineBackup;
+
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
-public final class AutoSaveController {
+final class AutoSaveController implements HotSaveCoordinator.WorldSave<MinecraftServer> {
     private final List<ServerLevel> frozenLevels = new ArrayList<>();
-    private boolean frozen;
-    private Object owner;
+    private final Set<ServerLevel> observedLevels = new HashSet<>();
+    private UUID owner;
 
-    public synchronized boolean freeze(MinecraftServer server) {
-        return freeze(server, this);
+    @Override
+    public boolean save(MinecraftServer server) {
+        return LocalSaveCoordinator.save(server);
     }
 
-    public synchronized boolean freeze(MinecraftServer server, Object token) {
-        if (frozen) {
+    @Override
+    public synchronized boolean freeze(MinecraftServer server, UUID token) {
+        if (owner != null) {
             MineBackup.LOGGER.warn("Ignoring duplicate request to freeze auto-save.");
             return false;
         }
 
-        frozenLevels.clear();
+        observedLevels.clear();
         for (ServerLevel level : server.getAllLevels()) {
-            if (level != null && !level.noSave) {
+            if (level == null) {
+                observedLevels.clear();
+                return false;
+            }
+            observedLevels.add(level);
+        }
+        if (observedLevels.isEmpty()) return false;
+        for (ServerLevel level : observedLevels) {
+            if (!level.noSave) {
                 level.noSave = true;
                 frozenLevels.add(level);
             }
         }
-        frozen = true;
-        owner = java.util.Objects.requireNonNull(token);
+        owner = token;
         MineBackup.LOGGER.info("Auto-save frozen for {} dimensions.", frozenLevels.size());
         return true;
     }
 
-    public synchronized boolean unfreeze() {
-        if (!frozen) {
-            return false;
-        }
+    @Override
+    public CompletableFuture<Void> drain(MinecraftServer server) {
+        return LocalSaveCoordinator.drainHotSaveWrites(server);
+    }
+
+    @Override
+    public synchronized void unfreeze(UUID token) {
+        if (!token.equals(owner)) return;
         for (ServerLevel level : frozenLevels) {
-            if (level != null && level.noSave) {
-                level.noSave = false;
-            }
+            level.noSave = false;
         }
         frozenLevels.clear();
-        frozen = false;
+        observedLevels.clear();
         owner = null;
         MineBackup.LOGGER.info("Auto-save resumed.");
-        return true;
     }
 
-    public synchronized boolean isFrozen() {
-        return frozen;
+    @Override
+    public synchronized boolean continuous(MinecraftServer server) {
+        if (owner == null) return false;
+        int count = 0;
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level == null || !level.noSave || !observedLevels.contains(level)) return false;
+            count++;
+        }
+        return count == observedLevels.size();
     }
 
-    public synchronized boolean unfreeze(Object token) {
-        return token != null && token.equals(owner) && unfreeze();
+    synchronized boolean defersRegionWrites(ServerLevel level) {
+        return owner != null && level.noSave && observedLevels.contains(level);
+    }
+
+    @Override
+    public void execute(MinecraftServer server, Runnable task) {
+        server.executeIfPossible(task);
     }
 }

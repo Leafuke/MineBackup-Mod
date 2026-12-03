@@ -4,6 +4,7 @@ import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.config.Config;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -11,14 +12,37 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 
 public final class LanAutoReconnectController {
-    private static final String RESTORE_KICK_KEY = "minebackup.message.restore.kick";
 
     private static ServerData lastLanServer;
     private static String lastLanAddress;
-    private static boolean reconnecting;
-    private static int waitTicks;
-    private static int elapsedTicks;
-    private static int attempts;
+    private static Session session;
+
+    static final class Session {
+        final Config.ClientReconnect settings;
+        int waitTicks;
+        int elapsedTicks;
+        int attempts;
+
+        Session(Config.ClientReconnect settings) {
+            this.settings = settings;
+            waitTicks = settings.initialDelayTicks();
+        }
+
+        boolean timedOutOnTick() {
+            return ++elapsedTicks >= settings.maxDurationTicks();
+        }
+
+        boolean readyOnDisconnectedScreen() {
+            if (waitTicks == 0) return true;
+            waitTicks--;
+            return false;
+        }
+
+        void attempted() {
+            attempts++;
+            waitTicks = settings.retryIntervalTicks();
+        }
+    }
 
     private LanAutoReconnectController() {
     }
@@ -38,8 +62,8 @@ public final class LanAutoReconnectController {
             clearAll();
             return;
         }
-        if (reconnecting) {
-            tickReconnect(client, config);
+        if (session != null) {
+            tickReconnect(client, session);
             return;
         }
         if (client.screen instanceof ConnectScreen) {
@@ -52,15 +76,12 @@ public final class LanAutoReconnectController {
         if (lastLanServer == null || lastLanAddress == null) {
             return;
         }
-        if (!containsTranslation(disconnectedScreen.getNarrationMessage(), RESTORE_KICK_KEY)) {
+        if (!hasRestoreKick(disconnectedScreen.getNarrationMessage())) {
             clearAll();
             return;
         }
 
-        reconnecting = true;
-        waitTicks = config.initialDelayTicks();
-        elapsedTicks = 0;
-        attempts = 0;
+        session = new Session(config);
         MineBackup.LOGGER.info("Detected MineBackup LAN restore disconnect; auto reconnect started.");
     }
 
@@ -72,15 +93,15 @@ public final class LanAutoReconnectController {
         }
         lastLanServer = current;
         lastLanAddress = current.ip;
-        resetReconnectCounters();
+        session = null;
     }
 
-    private static void tickReconnect(Minecraft client, Config.ClientReconnect config) {
-        elapsedTicks++;
-        if (elapsedTicks >= config.maxDurationTicks()) {
-            int timedOutAfter = elapsedTicks;
+    private static void tickReconnect(Minecraft client, Session active) {
+        if (active.timedOutOnTick()) {
+            int timedOutAfter = active.elapsedTicks;
             clearAll();
             MineBackup.LOGGER.warn("LAN auto reconnect timed out after {} ticks.", timedOutAfter);
+            reconnectNotice(client, "minebackup.message.lan.reconnect.timeout");
             return;
         }
         if (client.screen instanceof ConnectScreen) {
@@ -90,19 +111,16 @@ public final class LanAutoReconnectController {
             clearAll();
             return;
         }
-        if (waitTicks > 0) {
-            waitTicks--;
-            return;
-        }
-        if (!attemptReconnect(client)) {
+        if (!active.readyOnDisconnectedScreen()) return;
+        if (!attemptReconnect(client, active.attempts + 1)) {
             clearAll();
+            reconnectNotice(client, "minebackup.message.lan.reconnect.failed");
             return;
         }
-        attempts++;
-        waitTicks = config.retryIntervalTicks();
+        active.attempted();
     }
 
-    private static boolean attemptReconnect(Minecraft client) {
+    private static boolean attemptReconnect(Minecraft client, int attempt) {
         if (lastLanServer == null || lastLanAddress == null || !ServerAddress.isValidAddress(lastLanAddress)) {
             MineBackup.LOGGER.warn("LAN reconnect target is invalid.");
             return false;
@@ -111,7 +129,7 @@ public final class LanAutoReconnectController {
             ServerAddress address = ServerAddress.parseString(lastLanAddress);
             ServerData target = new ServerData(lastLanServer.name, lastLanAddress, ServerData.Type.LAN);
             target.copyFrom(lastLanServer);
-            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempts + 1, lastLanAddress);
+            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempt, lastLanAddress);
             ConnectScreen.startConnecting(client.screen, client, address, target, false, null);
             return true;
         } catch (RuntimeException exception) {
@@ -120,16 +138,22 @@ public final class LanAutoReconnectController {
         }
     }
 
-    private static boolean containsTranslation(Component component, String key) {
+    private static void reconnectNotice(Minecraft client, String key) {
+        if (client.screen instanceof DisconnectedScreen previous)
+            client.setScreen(new AlertScreen(() -> client.setScreen(previous),
+                    Component.translatable("minebackup.message.lan.reconnect.title"), Component.translatable(key)));
+    }
+
+    private static boolean hasRestoreKick(Component component) {
         if (component == null) {
             return false;
         }
         if (component.getContents() instanceof TranslatableContents translatable
-                && key.equals(translatable.getKey())) {
+                && ("minebackup.message.restore.kick".equals(translatable.getKey()) || "minebackup.message.restore.kick_custom".equals(translatable.getKey()))) {
             return true;
         }
         for (Component sibling : component.getSiblings()) {
-            if (containsTranslation(sibling, key)) {
+            if (hasRestoreKick(sibling)) {
                 return true;
             }
         }
@@ -139,13 +163,6 @@ public final class LanAutoReconnectController {
     private static void clearAll() {
         lastLanServer = null;
         lastLanAddress = null;
-        resetReconnectCounters();
-    }
-
-    private static void resetReconnectCounters() {
-        reconnecting = false;
-        waitTicks = 0;
-        elapsedTicks = 0;
-        attempts = 0;
+        session = null;
     }
 }

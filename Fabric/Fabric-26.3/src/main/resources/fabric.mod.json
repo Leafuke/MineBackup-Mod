@@ -20,7 +20,20 @@
 		],
 		"client": [
 			"com.leafuke.minebackup.client.MineBackupClient"
+		],
+		"modmenu": [
+			"com.leafuke.minebackup.client.gui.ModMenuIntegration"
 		]
+	},
+	"mixins": [
+		"minebackup.mixins.json",
+		{
+			"config": "minebackup.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"suggests": {
+		"modmenu": "*"
 	},
 	"depends": {
 		"fabricloader": ">=0.19.5",

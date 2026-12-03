@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "com.leafuke.minebackup.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "mixins": ["ChunkMapMixin", "ServerLevelMixin", "SectionStorageAccessor", "SavedDataStorageAccessor"],
+  "injectors": {"defaultRequire": 1}
+}

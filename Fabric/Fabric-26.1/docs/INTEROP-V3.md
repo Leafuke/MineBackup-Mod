@@ -1,36 +1,46 @@
-# Fabric 26.1 联动候选 / Fabric 26.1 interoperability candidate
+# Minecraft 联动 v3 / Minecraft interoperability v3
 
-本目标使用 Minecraft 联动 v3。每次打开世界后，首次执行 `/mb backup [备注]` 会重新匹配。唯一项目直接开始；多个项目时，聊天列出软件、项目、来源范围。房主或有项目选择权限的发起人点击后，原备注一并提交。选择在当前服务端世界会话内共享。`/mbconfig → 常规 → 联动状态` 可指定长期固定的项目，或恢复每次询问。上次使用会作为参考显示。固定项目不可用时会提示原选择。没有匹配的世界时，可使用已选后端的目录查询和显式目标命令。
+MineBackup-Mod 4.0.0 的八个维护目标使用 Minecraft 应用层联动 v3。请在托管世界的机器上运行 KnotLink 和提供 v3 的备份软件。一代使用 MineBackup 主程序，二代使用 FolderRewind 与提供相应能力的 MineRewind 插件。按主程序说明启用联动并配置准确的世界来源。KnotLink 服务和 Minecraft 应用层联动各有版本，请以本次后端实际声明的联动能力为准。[一代主程序发布页](https://github.com/Leafuke/MineBackup/releases) · [二代主程序下载页](https://folderrewind.top/download/) · [MineRewind 发布页](https://github.com/Leafuke/FolderRewind-Plugin-Minecraft/releases)
 
-在备份软件中确认已启用联动，并为当前世界配置确切来源。FolderRewind 还需要提供 v3 能力的 MineRewind 插件。对旧路由的探测限于只读能力查询。保护备份以软件证实的精确备份和持久保护标记为准。
+Version 4.0.0 uses Minecraft interoperability v3 on every maintained mod build. Install a capable first-generation MineBackup desktop build or FolderRewind with a v3-capable MineRewind plugin. Run the backend and local KnotLink service on the world host. Use the exact world directory as the project source.
 
-热备份先主动保存并等待已排队的 POI 和存档数据写入，再让备份软件读取。读取期间区块自动保存、POI 定时写入和实体卸载持久化会推迟，游戏继续运行。玩家退出和第三方模组仍可写入自己的数据。强制存盘会结束本次协调，备份是否完成以软件返回的结果为准。
+## 按世界选项目
 
-还原期间请保持目标世界关闭。完成变更后，游戏按当前步骤领取一次重开许可；若结果未确认，先在原软件查看事务，避免重新提交还原。专用服务器的脚本启动成功表示子进程已创建；管理器可能自行重启 JVM 的部署应先取消这类抢先启动行为。交接记录位于世界外的 `config/minebackup/restart/v3/`，原交接所有者或后端确认后更新，正常诊断无需编辑记录。
+打开世界后，首次执行 `/mb backup [备注]` 会重新匹配。唯一匹配直接开始。多项匹配时，聊天展示软件、项目和来源范围。有权的发起人选择后，原备注随本次备份一同提交。选择在同一个服务端世界会话内共享。打开「常规 → 联动状态」可固定项目或恢复每次询问，也可用 `/mb status select <候选键>`、`/mb status fix <候选键>` 和 `/mb status ask`。固定项目失效时界面保留原选择，需恢复或明确改选。没有匹配来源时，可查看已选后端目录及指定来源的命令。[配置与权限](CONFIGURATION-zh.md#当前世界的备份项目)
 
-手动备份会向当前世界的玩家报告保存进度和备份结果。定时备份平时只报告结果。备份完成提示优先使用备份软件提供的名称，查不到名称时给出备份编号。还原时请以文件结果和重进提示分别核对磁盘与游戏状态。参见[玩家提示人工验收](MANUAL-FEEDBACK-zh.md)。
+A unique match starts immediately. With several matches, the first manual backup asks an authorized caller to choose and retains the comment. The selection is shared for the server-world session. Pinning persists across sessions. If a pinned project is unavailable, restore it or explicitly select another one.
 
-装有模组的客户端在 `/mb restore` 补全中显示日期、时间与历史注释，两代主程序共用这一格式。聊天中的 `/mb list backups` 同样按时间从新到旧排列，原版客户端可以直接用这个列表。将鼠标移到还原补全、备份条目或其还原按钮上，只显示归档文件名。聊天列表的相邻备份之间留有空行。极长的注释在游戏里显示预览。旧主程序缺少时间时，尝试从标准归档名读取，无法识别的排在最后。可以用日期、注释或文件名片段缩小补全范围，片段含空格时用双引号括起来。
+## 热备、还原与副本
 
-聊天列表把还原按钮排在每行左侧，多页时才显示页码和可用的翻页按钮。主程序未联动时，游戏提示启动 MineBackup 或 FolderRewind。若本机 KnotLink 服务无法连接，先检查其是否在运行。Windows 还未安装服务时，可在 FolderRewind「设置 → 预设 → Minecraft 入门预设」安装，或使用[官方发布页](https://github.com/KnotLink-Protocol/KnotLinkService/releases)。
+热备份先保存并等待已排队的 POI 和存档数据写入，再允许备份软件读取。读取期间延后区块自动保存、POI 定时写入和实体卸载持久化。玩家退出和第三方模组仍可写入自己的数据。强制存盘会结束本次协调，最终结果由后端确认。
 
-Fabric 26.1 matches the server’s world against both local v3 products. A unique project starts immediately. When several match, the first manual backup in each server-world session asks the caller to choose. Selecting starts that backup with its original comment. General → Link status can pin a project across sessions. Server administrators can use the same page remotely or run `/mb status select <choice>`, `/mb status fix <choice>` and `/mb status ask`. A missing pinned project must be restored or explicitly changed.
+还原期间保持目标世界关闭。后端确认磁盘结果并允许重开时，游戏按当前步骤领取一次许可。单机和 LAN 用重进提示确认游戏状态，专用服务端用 Sidecar 交接与脚本结果。[专用服务端还原](DEDICATED-RESTORE.md)
 
-Hot backup saves the world and waits for queued POI and saved-data writes before the backup software reads it. Chunk autosaves, periodic POI writes, and entity unload saves are deferred while the game continues to run. Player departures and third-party mods can still write their data. A forced save ends this coordination, and the backup software reports the final result.
+声明 `folderCopy` 的后端可绑定副本来源。变更成功时返回副本更新结果，多来源结果以更新来源数计，部分安装失败时保留已安装文件数。保护备份与还原需要支持版本记录的项目。保护结果以软件证实的精确备份和持久保护标记为准。
 
-A backup may continue after the observation channel disconnects. Keep the world closed if a restore result is unknown. Check the original operation in the selected software before attempting another restore or starting a server. A sidecar reporting that its script started does not establish that the server is accepting players.
+Hot backup drains queued POI and saved-data writes before the backend reads the world. The game keeps running, and player departures or third-party mods may still write their own data. For restores, the disk outcome and the result of opening the world are separate observations. A folder-copy result reports updated sources rather than creating a version reference.
 
-The host advertises `folderCopy` in hello. This client sends `folderCopy:true` when binding to a host that advertises it. A changed folder copy completes with `effect=copied` and no backup reference. Bulk results report the number of changed sources in `counts.updated`. The host reports partial installation as failed and preserves the installed count in `updatedFiles`. Protection and restore require a version-backed project.
+## 诊断与回执
 
-Wire fixtures are pinned to FolderRewind commit `877b31e103d60985b5e372781b41720b65582bee`, file `tests/Fixtures/MinecraftInteropV3/wire.json`, SHA-256 `0964d7491c11d6fe5c1405820a0a47d83013bc1574b62e0f3fc17cf2e215512d`. The target-local resource is used in offline tests. The seven other maintained targets continue on their current protocols.
+- `/mb status` 或「联动状态」显示当前世界的端点、项目匹配、绑定和已有操作回执。查询和信号通道各有状态。
+- 旧端点可接受只读能力探测。识别到旧协议时，用提供 Minecraft 联动 v3 的主程序建立绑定。KnotLink 帧沿用原编码。
+- 若本机 KnotLink 服务无法连接，检查它与主程序是否在运行。Windows 可在 FolderRewind「设置 → 预设 → Minecraft 入门预设」安装，也可查看[服务发布页](https://github.com/KnotLink-Protocol/KnotLinkService/releases)。
+- 接收回执中断时，应按原后端域和任务编号查询原事务。未知还原结果期间保持世界关闭。附属模组可用 `observeOperation(domainId, operationId)`。云任务可用 `/mb cloud status <后端域> <任务编号>`。[API v2](API-v2.md)
 
-## 云备份和分支目录
+手动备份向当前世界的玩家报告保存进度和结果。定时备份平时只报告结果。成功时优先显示备份软件给出的名称，查不到时显示备份编号。文件结果与重进提示分别确认磁盘和游戏状态。[玩家反馈人工验收](MANUAL-FEEDBACK-zh.md)
 
-二代直接绑定单个世界、使用版本历史时，`/mb restore` 和 `/mb cloud upload` 的 Tab 补全默认跟随世界的活动分支。`/mb list backups` 显示活动分支、浏览分支和对应版本。多个末端的历史合并显示，同一个版本只占一行。浏览分支只影响发起人的列表；切换世界分支使用已有 checkout 预览。其他分支上的还原按钮会显示将被覆盖的世界与保留的活动分支。指定项目和目录的管理命令仍查询来源目录。
+## 分支目录与云操作
 
-- `/mb cloud upload` 打开可上传备份列表；`/mb cloud upload <备份>` 上传精确选中的版本。一代按桌面单条上传规则处理归档和附属元数据，Smart 备份仍需相应前序归档才能还原。索引发布取决于项目设置。二代在云任务完成后报告版本及所需依赖的发布结果。
-- `/mb cloud sync-history` 将当前绑定项目的历史元数据合入本地。世界照常运行。历史记录可能先于备份数据到达；需准备的版本在列表中有标记。一代按历史记录计数，二代按历史包计数。
-- `/mb cloud status <后端域> <任务编号>` 在原绑定目标查询回执。连接中断或结果待核对时，可点击受理消息中的查询入口，或在主程序检查原任务。
-- 管理员可分别授予 `minebackup:command/cloud_upload` 和 `minebackup:command/cloud_history_pull`。浏览、上传、拉取历史和还原的权限独立。配置云连接及凭据时使用主程序。
+二代的版本项目在后端声明相应能力时，可按分支浏览当前世界的版本。聊天列表按时间从新到旧显示，时间未知的条目排在最后。装有模组的客户端可在 `/mb restore` 和 `/mb cloud upload` 补全看到日期、时间和备注，默认跟随活动分支。悬停显示归档文件名。日期、备注和文件名片段可用于筛选，含空格的输入用双引号。聊天用的 `/mb list backups` 也支持原版客户端。
 
-Older FolderRewind hosts show the full source catalog. MineBackup has a flat catalog. Cloud commands require the corresponding target capability. Upload selects one existing backup. Sync-history pulls project metadata, leaving the running world's branch and files in place.
+活动分支和浏览分支分别显示。多个末端的历史合并去重，浏览范围仅对当前发起人有效。还原其他分支中的版本时，确认页显示将被覆盖的世界和保留的活动分支。要切换世界分支，可用 `/mb checkout` 查找分支并预览切换。未提供分支目录能力的二代后端显示来源目录，一代使用平铺目录。[分支切换人工验收](BRANCH-CHECKOUT-zh.md)
+
+- `/mb cloud upload` 打开上传列表，带备份参数时上传精确选中的版本。一代按桌面单条上传规则处理归档和附属元数据，按项目设置发布索引。Smart 备份还原需要相应的前序归档。二代报告版本及依赖的发布结果。
+- `/mb cloud sync-history` 拉取并合入项目的云历史元数据，世界继续运行。记录可先于备份数据到达，需要准备载荷的版本带有标记。计数沿用后端单位，一代为历史记录，二代为历史包。
+- 上传与拉取历史各自要求目标声明能力及调用者拥有相应权限。云连接和凭据在主程序中管理。[配置与权限](CONFIGURATION-zh.md#权限)
+
+On capable FolderRewind version projects, the backup browser follows the active branch by default and can inspect another branch. Switching branches uses the separate checkout preview. MineBackup shows a flat catalog. Cloud upload selects one existing backup. History sync imports metadata while the world keeps running. The desktop application manages cloud credentials.
+
+## 验证资料
+
+Fabric 26.1 离线协议样本取自 FolderRewind 提交 `877b31e103d60985b5e372781b41720b65582bee` 的 `tests/Fixtures/MinecraftInteropV3/wire.json`，SHA-256 为 `0964d7491c11d6fe5c1405820a0a47d83013bc1574b62e0f3fc17cf2e215512d`。各维护目标的真实后端验收状态见[维护矩阵](MANUAL-MATRIX-zh.md)。

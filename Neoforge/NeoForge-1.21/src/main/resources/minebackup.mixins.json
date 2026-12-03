@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "package": "com.leafuke.minebackup.mixin",
+  "plugin": "com.leafuke.minebackup.mixin.SaveMixinPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ChunkMapMixin",
+    "MinecraftServerMixin",
+    "PersistentEntitySectionManagerInvoker",
+    "SavedDataStorageAccessor",
+    "SectionStorageAccessor",
+    "ServerLevelMixin"
+  ],
+  "injectors": {"defaultRequire": 1}
+}

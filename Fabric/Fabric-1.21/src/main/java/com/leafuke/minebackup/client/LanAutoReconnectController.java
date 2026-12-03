@@ -3,6 +3,8 @@ package com.leafuke.minebackup.client;
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.config.Config;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.multiplayer.ConnectScreen;
+import net.minecraft.client.gui.screen.NoticeScreen;
 import net.minecraft.client.gui.screen.DisconnectedScreen;
 import net.minecraft.client.network.ServerInfo;
 import net.minecraft.client.network.ServerAddress;
@@ -10,14 +12,37 @@ import net.minecraft.text.Text;
 import net.minecraft.text.TranslatableTextContent;
 
 public final class LanAutoReconnectController {
-    private static final String RESTORE_KICK_KEY = "minebackup.message.restore.kick";
 
     private static ServerInfo lastLanServer;
     private static String lastLanAddress;
-    private static boolean reconnecting;
-    private static int waitTicks;
-    private static int elapsedTicks;
-    private static int attempts;
+    private static Session session;
+
+    static final class Session {
+        final Config.ClientReconnect settings;
+        int waitTicks;
+        int elapsedTicks;
+        int attempts;
+
+        Session(Config.ClientReconnect settings) {
+            this.settings = settings;
+            waitTicks = settings.initialDelayTicks();
+        }
+
+        boolean timedOutOnTick() {
+            return ++elapsedTicks >= settings.maxDurationTicks();
+        }
+
+        boolean readyOnDisconnectedScreen() {
+            if (waitTicks == 0) return true;
+            waitTicks--;
+            return false;
+        }
+
+        void attempted() {
+            attempts++;
+            waitTicks = settings.retryIntervalTicks();
+        }
+    }
 
     private LanAutoReconnectController() {
     }
@@ -37,15 +62,11 @@ public final class LanAutoReconnectController {
             clearAll();
             return;
         }
-        if (reconnecting) {
-            tickReconnect(client, config);
+        if (session != null) {
+            tickReconnect(client, session);
             return;
         }
-        // // // if (client.currentScreen instanceof ConnectScreen) // ConnectScreen not available in Yarn 1.21
- if (false) // ConnectScreen not available in Yarn 1.21
- if (false) // ConnectScreen not available in Yarn 1.21
-
-        if (false) {
+        if (client.currentScreen instanceof ConnectScreen) {
             return;
         }
         if (!(client.currentScreen instanceof DisconnectedScreen disconnectedScreen)) {
@@ -55,15 +76,12 @@ public final class LanAutoReconnectController {
         if (lastLanServer == null || lastLanAddress == null) {
             return;
         }
-        if (!containsTranslation(disconnectedScreen.getNarratedTitle(), RESTORE_KICK_KEY)) {
+        if (!hasRestoreKick(disconnectedScreen.getNarratedTitle())) {
             clearAll();
             return;
         }
 
-        reconnecting = true;
-        waitTicks = config.initialDelayTicks();
-        elapsedTicks = 0;
-        attempts = 0;
+        session = new Session(config);
         MineBackup.LOGGER.info("Detected MineBackup LAN restore disconnect; auto reconnect started.");
     }
 
@@ -75,41 +93,34 @@ public final class LanAutoReconnectController {
         }
         lastLanServer = current;
         lastLanAddress = current.address;
-        resetReconnectCounters();
+        session = null;
     }
 
-    private static void tickReconnect(MinecraftClient client, Config.ClientReconnect config) {
-        elapsedTicks++;
-        if (elapsedTicks >= config.maxDurationTicks()) {
-            int timedOutAfter = elapsedTicks;
+    private static void tickReconnect(MinecraftClient client, Session active) {
+        if (active.timedOutOnTick()) {
+            int timedOutAfter = active.elapsedTicks;
             clearAll();
             MineBackup.LOGGER.warn("LAN auto reconnect timed out after {} ticks.", timedOutAfter);
+            reconnectNotice(client, "minebackup.message.lan.reconnect.timeout");
             return;
         }
-        // // // if (client.currentScreen instanceof ConnectScreen) // ConnectScreen not available in Yarn 1.21
- if (false) // ConnectScreen not available in Yarn 1.21
- if (false) // ConnectScreen not available in Yarn 1.21
-
-        if (false) {
+        if (client.currentScreen instanceof ConnectScreen) {
             return;
         }
         if (!(client.currentScreen instanceof DisconnectedScreen)) {
             clearAll();
             return;
         }
-        if (waitTicks > 0) {
-            waitTicks--;
-            return;
-        }
-        if (!attemptReconnect(client)) {
+        if (!active.readyOnDisconnectedScreen()) return;
+        if (!attemptReconnect(client, active.attempts + 1)) {
             clearAll();
+            reconnectNotice(client, "minebackup.message.lan.reconnect.failed");
             return;
         }
-        attempts++;
-        waitTicks = config.retryIntervalTicks();
+        active.attempted();
     }
 
-    private static boolean attemptReconnect(MinecraftClient client) {
+    private static boolean attemptReconnect(MinecraftClient client, int attempt) {
         if (lastLanServer == null || lastLanAddress == null || !ServerAddress.isValid(lastLanAddress)) {
             MineBackup.LOGGER.warn("LAN reconnect target is invalid.");
             return false;
@@ -118,8 +129,8 @@ public final class LanAutoReconnectController {
             ServerAddress address = ServerAddress.parse(lastLanAddress);
             ServerInfo target = new ServerInfo(lastLanServer.name, lastLanAddress, ServerInfo.ServerType.LAN);
             target.copyFrom(lastLanServer);
-            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempts + 1, lastLanAddress);
-            // // // ConnectScreen.connect(client.currentScreen, client, address, target, false, null); // ConnectScreen not available in Yarn 1.21 // ConnectScreen not available in Yarn 1.21 // ConnectScreen not available in Yarn 1.21
+            MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempt, lastLanAddress);
+            ConnectScreen.connect(client.currentScreen, client, address, target, false, null);
             return true;
         } catch (RuntimeException exception) {
             MineBackup.LOGGER.warn("Failed to start LAN reconnect", exception);
@@ -127,16 +138,22 @@ public final class LanAutoReconnectController {
         }
     }
 
-    private static boolean containsTranslation(Text component, String key) {
+    private static void reconnectNotice(MinecraftClient client, String key) {
+        if (client.currentScreen instanceof DisconnectedScreen previous)
+            client.setScreen(new NoticeScreen(() -> client.setScreen(previous),
+                    Text.translatable("minebackup.message.lan.reconnect.title"), Text.translatable(key)));
+    }
+
+    private static boolean hasRestoreKick(Text component) {
         if (component == null) {
             return false;
         }
         if (component.getContent() instanceof TranslatableTextContent translatable
-                && key.equals(translatable.getKey())) {
+                && ("minebackup.message.restore.kick".equals(translatable.getKey()) || "minebackup.message.restore.kick_custom".equals(translatable.getKey()))) {
             return true;
         }
         for (Text sibling : component.getSiblings()) {
-            if (containsTranslation(sibling, key)) {
+            if (hasRestoreKick(sibling)) {
                 return true;
             }
         }
@@ -146,13 +163,6 @@ public final class LanAutoReconnectController {
     private static void clearAll() {
         lastLanServer = null;
         lastLanAddress = null;
-        resetReconnectCounters();
-    }
-
-    private static void resetReconnectCounters() {
-        reconnecting = false;
-        waitTicks = 0;
-        elapsedTicks = 0;
-        attempts = 0;
+        session = null;
     }
 }

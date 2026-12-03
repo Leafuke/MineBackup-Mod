@@ -1,20 +1,26 @@
 package com.leafuke.minebackup.command;
 
 import com.leafuke.minebackup.MineBackup;
+import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
 import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
+import com.leafuke.minebackup.api.v2.BackupCatalogResult;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkRequest;
-import com.leafuke.minebackup.knotlink.protocol.KnotLinkResponse;
 import com.mojang.brigadier.LiteralMessage;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import net.minecraft.server.command.ServerCommandSource;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 public final class CommandSuggestions {
+    // Keep the uncompressed suggestion reply below Minecraft's framing limit.
+    private static final int BACKUP_SUGGESTION_BUDGET = 1024 * 1024;
     private static final long CACHE_NANOS = java.time.Duration.ofSeconds(5).toNanos();
     private static final Object CONFIG_CACHE_LOCK = new Object();
     private static long configCacheAt;
@@ -49,14 +55,11 @@ public final class CommandSuggestions {
                 return builder.build();
             }
             String remaining = normalizeRemaining(builder.getRemaining());
-            List<String> folders = splitList(data);
-            for (int index = 0; index < folders.size(); index++) {
-                String folder = folders.get(index);
-                if (matches(folder, remaining) || String.valueOf(index).startsWith(remaining)) {
-                    builder.suggest(
-                            StringArgumentType.escapeIfRequired(folder),
-                            new LiteralMessage("#" + index));
-                }
+            for (var row : rows(data)) {
+                String target = row.get("targetRef").getAsString();
+                String label = row.get("label").getAsString();
+                if (matches(target, remaining) || matches(label, remaining))
+                    builder.suggest(StringArgumentType.escapeIfRequired(target), new LiteralMessage(label));
             }
             return builder.build();
         });
@@ -75,47 +78,68 @@ public final class CommandSuggestions {
                 return builder.build();
             }
             String remaining = normalizeRemaining(builder.getRemaining());
-            for (String backup : splitList(data)) {
-                if (matches(backup, remaining)) {
-                    builder.suggest(StringArgumentType.escapeIfRequired(backup));
-                }
+            for (var row : rows(data)) {
+                String ref = row.get("backupRef").getAsString();
+                String label = row.get("label").getAsString();
+                if (matches(ref, remaining) || matches(label, remaining))
+                    builder.suggest(StringArgumentType.escapeIfRequired(ref), new LiteralMessage(CurrentBackupListModel.fileName(label)));
             }
             return builder.build();
         });
     }
 
-    public static CompletableFuture<Suggestions> suggestCurrentBackups(SuggestionsBuilder builder) {
-        return MineBackup.api()
-                .listCurrentBackups(BackupCatalogRequest.create("minebackup:command"))
-                .toCompletableFuture()
-                .handle((result, error) -> {
-            if (error != null) {
-                MineBackup.LOGGER.debug("Unable to query current backup suggestions", error);
-                return builder.build();
-            }
-            String remaining = normalizeRemaining(builder.getRemaining());
-            for (var entry : result.entries()) {
-                String backup = entry.backupId().value();
-                if (matches(backup, remaining)) {
-                    builder.suggest(StringArgumentType.escapeIfRequired(backup));
-                }
-            }
-            return builder.build();
-        });
+    public static CompletableFuture<Suggestions> suggestCurrentBackups(
+            ServerCommandSource source, SuggestionsBuilder builder) {
+        return suggestCurrentBackups(source, builder, CommandCapability.RESTORE);
     }
 
-    static List<String> splitList(String data) {
-        if (data == null || data.isBlank()) {
-            return List.of();
-        }
-        List<String> values = new ArrayList<>();
-        for (String item : data.split(";", -1)) {
-            String trimmed = item.trim();
-            if (!trimmed.isEmpty()) {
-                values.add(trimmed);
+    static CompletableFuture<Suggestions> suggestCurrentBackups(ServerCommandSource source,
+            SuggestionsBuilder builder, CommandCapability capability) {
+        var binding = MineBackup.knotLink().client().binding();
+        if (binding == null || !Command.canSeeCurrentCatalog(source, binding, capability)
+                || capability == CommandCapability.CLOUD_UPLOAD && !binding.choice().capabilities().contains("cloudUpload"))
+            return builder.buildFuture();
+        return MineBackup.api().listBackupView("minebackup:command", java.util.Optional.empty())
+                .toCompletableFuture().handle((view, error) -> {
+                    if (error != null || view.failure().isPresent()) return builder.build();
+                    var entries = view.entries().stream().filter(entry -> entry.ready())
+                            .map(com.leafuke.minebackup.api.v2.BackupView.Entry::detail).toList();
+                    return currentBackupSuggestions(builder, new BackupCatalogDetailsResult(
+                            BackupCatalogResult.Outcome.SUCCESS, entries, java.util.Optional.empty()), ZoneId.systemDefault());
+                })
+                .thenCompose(suggestions -> {
+                    if (suggestions.isEmpty()) {
+                        return CompletableFuture.completedFuture(suggestions);
+                    }
+                    var empty = new Suggestions(suggestions.getRange(), List.of());
+                    return source.getServer().submit(() ->
+                                    Command.canSeeCurrentCatalog(source, binding, capability)
+                                            ? suggestions : empty)
+                            .completeOnTimeout(empty, 1, TimeUnit.SECONDS);
+                });
+    }
+
+    static Suggestions currentBackupSuggestions(
+            SuggestionsBuilder builder, BackupCatalogDetailsResult result, ZoneId zoneId) {
+        String remaining = normalizeRemaining(builder.getRemaining());
+        var rows = CurrentBackupListModel.rows(result.entries(), zoneId);
+        int remainingBytes = BACKUP_SUGGESTION_BUDGET;
+        for (int i = 0; i < rows.size(); i++) {
+            var row = rows.get(i);
+            if (matches(row.reference(), remaining)
+                    || row.text().timestamp().filter(timestamp -> matches(timestamp, remaining)).isPresent()
+                    || row.backup().comment().filter(comment -> matches(comment, remaining)).isPresent()
+                    || matches(row.text().comment(), remaining)
+                    || row.backup().label().filter(label -> matches(label, remaining)).isPresent()) {
+                String argument = row.argument();
+                remainingBytes -= row.estimatedSuggestionBytes(argument);
+                if (remainingBytes < 0) {
+                    break;
+                }
+                builder.suggest(argument, RestoreSuggestionDisplay.tooltip(row, i));
             }
         }
-        return List.copyOf(values);
+        return builder.build();
     }
 
     private static CompletableFuture<List<ConfigDescriptor>> queryConfigs() {
@@ -152,15 +176,17 @@ public final class CommandSuggestions {
         });
     }
 
+    static List<com.google.gson.JsonObject> rows(String data) {
+        var result = new ArrayList<com.google.gson.JsonObject>();
+        for (var row : com.google.gson.JsonParser.parseString(data).getAsJsonArray())
+            result.add(row.getAsJsonObject());
+        return List.copyOf(result);
+    }
+
     private static List<ConfigDescriptor> parseConfigs(String data) {
-        List<ConfigDescriptor> configs = new ArrayList<>();
-        for (String item : splitList(data)) {
-            String[] parts = item.split(",", 2);
-            if (parts.length == 2 && !parts[0].isBlank() && !parts[1].isBlank()) {
-                configs.add(new ConfigDescriptor(parts[0].trim(), parts[1].trim()));
-            }
-        }
-        return List.copyOf(configs);
+        return rows(data).stream()
+                .map(row -> new ConfigDescriptor(row.get("configRef").getAsString(), row.get("label").getAsString()))
+                .toList();
     }
 
     private static boolean matches(String candidate, String remaining) {
@@ -177,6 +203,9 @@ public final class CommandSuggestions {
         String normalized = remaining.trim();
         if (normalized.startsWith("\"")) {
             normalized = normalized.substring(1);
+            if (normalized.endsWith("\"")) {
+                normalized = normalized.substring(0, normalized.length() - 1);
+            }
         }
         return normalized.toLowerCase(Locale.ROOT);
     }

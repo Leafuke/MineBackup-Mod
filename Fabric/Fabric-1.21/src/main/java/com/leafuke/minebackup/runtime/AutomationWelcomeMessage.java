@@ -1,12 +1,12 @@
 package com.leafuke.minebackup.runtime;
 
+import com.leafuke.minebackup.compat.TextEvents;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationState;
 import com.leafuke.minebackup.config.Config.JoinStatusNotificationMode;
-import com.leafuke.minebackup.compat.TextEvents;
+import net.minecraft.util.Formatting;
 import net.minecraft.text.ClickEvent;
 import net.minecraft.text.Text;
-import net.minecraft.text.HoverEvent;
 import net.minecraft.text.MutableText;
 
 import java.time.ZoneId;
@@ -15,7 +15,7 @@ import java.util.Optional;
 
 final class AutomationWelcomeMessage {
     private static final DateTimeFormatter TIME_FORMAT =
-            DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(ZoneId.systemDefault());
 
     private AutomationWelcomeMessage() {
     }
@@ -36,14 +36,14 @@ final class AutomationWelcomeMessage {
             message = Text.translatable("minebackup.message.auto.welcome.disabled");
             if (canManage) {
                 message.append(Text.literal(" ")).append(button(
-                        "enable", 0x55FF55,
+                        "enable", Formatting.GREEN,
                         TextEvents.suggestCommand("/mb auto start ")));
             }
         } else {
             boolean backup = state.mode() == CurrentWorldAutomationMode.BACKUP;
-            String nextRun = state.nextRun().map(TIME_FORMAT::format)
+            Text nextRun = state.nextRun().<Text>map(time -> Text.literal(TIME_FORMAT.format(time)))
                     .orElseGet(() -> Text.translatable(
-                            "minebackup.message.auto.status.next_pending").getString());
+                            "minebackup.message.auto.status.next_pending"));
             message = Text.translatable(
                     backup ? "minebackup.message.auto.welcome.enabled"
                             : "minebackup.message.auto.welcome.remind",
@@ -53,28 +53,21 @@ final class AutomationWelcomeMessage {
                     nextRun);
             if (canManage) {
                 message.append(Text.literal(" ")).append(button(
-                        "disable", 0xFF5555,
+                        "disable", Formatting.RED,
                         TextEvents.runCommand("/mb auto stop")));
                 message.append(Text.literal(" ")).append(button(
-                        "config", 0xFFFF55,
+                        "config", Formatting.YELLOW,
                         TextEvents.suggestCommand("/mb auto start ")));
             }
         }
         return Optional.of(message);
     }
 
-    private static MutableText button(String name, int color, ClickEvent action) {
+    private static MutableText button(String name, Formatting color, ClickEvent action) {
         String key = "minebackup.message.auto.welcome.button." + name;
-        HoverEvent hover = TextEvents.showText(Text.translatable(key + ".hover"));
-        return Text.translatable(key).styled(style -> {
-            style = style.withColor(color);
-            if (action != null) {
-                style = style.withClickEvent(action);
-            }
-            if (hover != null) {
-                style = style.withHoverEvent(hover);
-            }
-            return style;
-        });
+        return Text.translatable(key).styled(style -> style
+                .withColor(color)
+                .withClickEvent(action)
+                .withHoverEvent(TextEvents.showText(Text.translatable(key + ".hover"))));
     }
 }

@@ -6,6 +6,8 @@ import com.mojang.authlib.GameProfile;
 import net.minecraft.server.network.ServerPlayerEntity;
 
 public final class CommandPermissions {
+    private static final int REQUIRED_OP_LEVEL = 2;
+
     private CommandPermissions() {
     }
 
@@ -15,14 +17,25 @@ public final class CommandPermissions {
             return false;
         }
         if (server.isDedicated()) {
-            return source.hasPermissionLevel(2);
+            return source.hasPermissionLevel(REQUIRED_OP_LEVEL);
         }
-        ServerPlayerEntity player = source.getPlayer();
+        return canUsePlayer(server, source.getPlayer());
+    }
+
+    public static boolean canUsePlayer(MinecraftServer server, ServerPlayerEntity player) {
         if (player == null) {
             return false;
         }
+        if (server.isDedicated()) {
+            return server.getPermissionLevel(player.getGameProfile()) >= REQUIRED_OP_LEVEL;
+        }
         GameProfile owner = server.getHostProfile();
         return owner != null && owner.getId().equals(player.getGameProfile().getId());
+    }
+
+    static boolean canUseCurrent(ServerCommandSource source, CommandCapability capability) {
+        ServerPlayerEntity player = source.getPlayer();
+        return player == null ? canUse(source, capability) : canUsePlayer(source.getServer(), player);
     }
 
     public static boolean hasAnyAccess(ServerCommandSource source) {

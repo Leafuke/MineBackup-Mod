@@ -2,7 +2,7 @@ package com.leafuke.minebackup.api.v2;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
-final class CompletedOperationHandle<R> implements OperationHandle<R> {
+class CompletedOperationHandle<R> implements OperationHandle<R> {
     private final UUID id = UUID.randomUUID();
     private final String caller; private final R result;
     CompletedOperationHandle(String caller, R result) { this.caller = CallerId.normalize(caller); this.result = result; }

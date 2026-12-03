@@ -18,10 +18,16 @@
 		"main": [
 			"com.leafuke.minebackup.MineBackup"
 		],
+		"modmenu": ["com.leafuke.minebackup.client.gui.ModMenuIntegration"],
 		"client": [
 			"com.leafuke.minebackup.client.MineBackupClient"
 		]
 	},
+	"mixins": [
+		"minebackup.mixins.json",
+		{"config":"minebackup.client.mixins.json","environment":"client"}
+	],
+	"suggests": { "modmenu": "*" },
 	"depends": {
 		"fabricloader": ">=0.18.4",
 		"minecraft": "~1.21.11",

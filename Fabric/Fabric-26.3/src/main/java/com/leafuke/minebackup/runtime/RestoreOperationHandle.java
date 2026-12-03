@@ -12,6 +12,10 @@ final class RestoreOperationHandle
         extends AbstractOperationHandle<RestoreResult>
         implements InternalRestoreHandle {
     private final RestoreRequest request;
+    boolean announcedCountdown;
+    boolean resolvingLatest;
+    String pinnedRef;
+    com.leafuke.minebackup.interop.InteropClient.Binding selectedBinding;
     private boolean submissionStarted;
 
     boolean claimSubmission() {

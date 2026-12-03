@@ -2,6 +2,8 @@ package com.leafuke.minebackup.command;
 
 public enum CommandCapability {
     BACKUP("backup"),
+    CLOUD_UPLOAD("cloud_upload"),
+    CLOUD_HISTORY_PULL("cloud_history_pull"),
     RESTORE("restore"),
     BROWSE("browse"),
     TARGET_BACKUP("target_backup"),

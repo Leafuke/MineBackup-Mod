@@ -365,7 +365,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
             OperationPresentation presentation, Consumer<Component> recipient, MinecraftServer owner) {
         boolean local = b.id() != null && b.choice().target().equals(target);
         Component world = local ? Component.literal(currentWorldName) : link.status().choices().stream()
-                .filter(choice -> choice.endpoint().equals(b.endpoint()) && choice.target().equals(target))
+                .filter(choice -> choice.endpoint().sameProcess(b.endpoint()) && choice.target().equals(target))
                 .findFirst().<Component>map(choice -> Component.literal(choice.label()))
                 .orElseGet(() -> Component.translatable("minebackup.message.target_ref", target));
         return new OperationChat(id, b, target, world, ref, presentation, caller, feedback, (message, attention) -> {
@@ -1008,9 +1008,7 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
     public CompletionStage<com.leafuke.minebackup.api.v2.BackendCapabilitiesResult> backendCapabilities(
             com.leafuke.minebackup.api.v2.BackendCapabilitiesRequest request) {
         java.util.Objects.requireNonNull(request, "request");
-        return request.refresh()
-                ? link.refresh().thenCompose(status -> knotLink.capabilities())
-                : knotLink.capabilities();
+        return knotLink.capabilities(request.refresh());
     }
 
     @Override

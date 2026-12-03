@@ -7,6 +7,8 @@ import com.leafuke.minebackup.api.v2.CurrentWorldAutomationMode;
 import com.leafuke.minebackup.api.v2.CurrentWorldAutomationState;
 import com.leafuke.minebackup.api.v2.OperationFailure;
 import com.leafuke.minebackup.api.v2.OperationHandle;
+import java.util.function.Function;
+import com.leafuke.minebackup.api.v2.OperationHandle;
 import com.leafuke.minebackup.config.Config;
 import com.leafuke.minebackup.config.WorldAutomationConfigStore;
 import com.leafuke.minebackup.config.WorldIdentity;
@@ -29,13 +31,14 @@ final class AutoBackupScheduler implements AutoCloseable {
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("minebackup");
     private static final String CALLER_ID = "minebackup:auto";
 
-    private final CurrentWorldOperationCoordinator operations;
+    private final Function<BackupRequest, OperationHandle<BackupResult>> submit;
     private final ScheduledExecutorService scheduler;
     private final Clock clock;
     private final WorldAutomationConfigStore configStore;
     private final Path gameDirectory;
     private final Runnable reminderNotifier;
 
+    private long editSession;
     private boolean serverActive;
     private boolean closed;
     private long generation;
@@ -46,11 +49,11 @@ final class AutoBackupScheduler implements AutoCloseable {
             WorldAutomationConfigStore.Settings.off();
 
     AutoBackupScheduler(
-            CurrentWorldOperationCoordinator operations,
+            Function<BackupRequest, OperationHandle<BackupResult>> submit,
             ScheduledExecutorService scheduler,
             Runnable reminderNotifier) {
         this(
-                operations,
+                submit,
                 scheduler,
                 Clock.systemUTC(),
                 new WorldAutomationConfigStore(Config.worldAutomationDirectory()),
@@ -65,7 +68,13 @@ final class AutoBackupScheduler implements AutoCloseable {
             WorldAutomationConfigStore configStore,
             Path gameDirectory,
             Runnable reminderNotifier) {
-        this.operations = operations;
+        this(request -> operations.backupCurrent(request), scheduler, clock, configStore, gameDirectory, reminderNotifier);
+    }
+
+    private AutoBackupScheduler(Function<BackupRequest, OperationHandle<BackupResult>> submit,
+            ScheduledExecutorService scheduler, Clock clock, WorldAutomationConfigStore configStore,
+            Path gameDirectory, Runnable reminderNotifier) {
+        this.submit = submit;
         this.scheduler = scheduler;
         this.clock = clock;
         this.configStore = configStore;
@@ -77,6 +86,7 @@ final class AutoBackupScheduler implements AutoCloseable {
         if (closed) {
             return new StartupResult(WorldAutomationConfigStore.Migration.NONE, null);
         }
+        editSession++;
         generation++;
         cancelFutureLocked();
         try {
@@ -111,6 +121,34 @@ final class AutoBackupScheduler implements AutoCloseable {
         cancelFutureLocked();
         activeWorld = null;
         settings = WorldAutomationConfigStore.Settings.off();
+    }
+
+    synchronized WorldAutomationEdit edit(WorldAutomationEdit base, WorldAutomationConfigStore.Settings target,
+                                          long restoreGeneration) {
+        if (!serverActive || activeWorld == null || closed) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+        }
+        if (base != null) {
+            if (base.session() != editSession || !activeWorld.equals(base.world())
+                    || base.restoreGeneration() != restoreGeneration) {
+                return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+            }
+            if (!target.equals(settings)) {
+                if (!base.settings().equals(settings)) {
+                    return snapshotForEdit(WorldAutomationEdit.Status.CONFLICT, restoreGeneration);
+                }
+                AutomationUpdateResult result = target.active()
+                        ? start(Duration.ofMinutes(target.intervalMinutes()), apiMode(target.mode()))
+                        : stop();
+                if (!result.success()) return WorldAutomationEdit.failed(WorldAutomationEdit.Status.IO_FAILED);
+            }
+        }
+        return snapshotForEdit(WorldAutomationEdit.Status.OK, restoreGeneration);
+    }
+
+    private WorldAutomationEdit snapshotForEdit(WorldAutomationEdit.Status status, long restoreGeneration) {
+        return new WorldAutomationEdit(status, editSession, activeWorld, settings, restoreGeneration,
+                automationStateLocked().nextRun());
     }
 
     synchronized AutomationUpdateResult start(
@@ -232,7 +270,7 @@ final class AutoBackupScheduler implements AutoCloseable {
             return;
         }
 
-        operations.backupCurrent(BackupRequest.create(CALLER_ID))
+        submit.apply(BackupRequest.create(CALLER_ID))
                 .completion()
                 .whenComplete((result, error) -> {
                     if (error != null) {
@@ -309,6 +347,7 @@ final class AutoBackupScheduler implements AutoCloseable {
 
     private static boolean isEffectiveBackup(BackupResult result) {
         return result != null && (result.outcome() == BackupResult.Outcome.CREATED
+                || result.outcome() == BackupResult.Outcome.COPIED
                 || result.outcome() == BackupResult.Outcome.NO_CHANGES);
     }
 
@@ -360,6 +399,7 @@ final class AutoBackupScheduler implements AutoCloseable {
     synchronized void activateForTest(
             WorldIdentity world,
             WorldAutomationConfigStore.Settings newSettings) {
+        editSession++;
         activeWorld = world;
         settings = newSettings;
         serverActive = true;

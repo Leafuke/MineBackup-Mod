@@ -1,13 +1,15 @@
-# Fabric 26.1 配置与权限参考
+# MineBackup-Mod 配置与权限参考
 
-本文仅适用于 Minecraft 26.1-26.1.2 的 MineBackup-Mod Fabric 版本。
-MineBackup/FolderRewind 桌面程序拥有独立配置。
-
-3.4.1 新增的入服状态通知设置也适用于其他全部维护中的模组目标；各目标保留自己的权限模型。
+本文适用于 MineBackup-Mod 4.0.0 的八个维护目标。备份来源、云服务和凭据在主程序中配置。
 
 ## 游戏内设置
 
-在世界内输入 `/mbconfig`，或在控制设置中绑定“打开 MineBackup 设置”。在标题页可通过 Mod Menu 的模组列表进入设置。未安装 Mod Menu 时，选择「选项 → MineBackup 设置」。
+在世界内输入 `/mbconfig`，或在控制设置中为「打开 MineBackup 设置」分配按键。默认无按键绑定。
+
+| 客户端加载器 | 菜单入口 |
+| --- | --- |
+| Fabric | 安装 Mod Menu 时从其模组列表打开，未安装时选择「选项 → MineBackup 设置」。 |
+| NeoForge、Forge | 加载器模组列表的 MineBackup 配置入口。 |
 
 点击页签可直接切换常规、还原、局域网和高级设置。常规页提供「联动状态」和「当前世界自动化」入口。控件提示会说明作用域和生效时机。“本页默认值”修改草稿，“保存”提交所有已编辑的全局分类。“当前世界自动化”有独立的保存与取消按钮，返回时会保留全局草稿。主菜单可调整本机未来世界的设置。进入自己的世界后可编辑世界计划；加入他人 LAN 或远程服时可编辑自己的客户端偏好，有权限的玩家仍可使用服务器指令。
 
@@ -15,7 +17,7 @@ MineBackup/FolderRewind 桌面程序拥有独立配置。
 
 ## 当前世界的备份项目
 
-「常规 → 联动状态」读取当前服务器的备份项目。单机房主、LAN 房主及有权限的远程管理员都可以选择；配置页中的操作只调整项目。控制台和旧客户端可通过命令管理。编辑需要浏览和目标还原权限，与 `/mb status select` 一致。
+「常规 → 联动状态」读取当前服务器的备份项目。查看需要浏览权限，改选需要浏览和目标还原权限。配置页选择的项目用于之后的请求。控制台和没有设置界面的客户端可通过以下命令管理。
 
 | 命令 | 作用 |
 | --- | --- |
@@ -23,13 +25,13 @@ MineBackup/FolderRewind 桌面程序拥有独立配置。
 | `/mb status fix <候选键>` | 长期固定该项目，供手动、定时和附属备份使用。 |
 | `/mb status ask` | 解除固定，多个项目匹配时恢复询问。 |
 
-默认在多个项目匹配时，于每次打开世界后的首次手动备份询问。聊天选项有效两分钟，点选后沿用原备注；取消、换世界或发起人断线会使选项失效。仅有备份权限的玩家请管理员选择后重新执行。后台请求立即结束，定时计划按原间隔继续。旧偏好作为“上次使用”显示。专服按服务端世界会话计算，玩家重连会继续沿用该会话的选择。
+默认在多个项目匹配时，于每次打开世界后的首次手动备份询问。聊天选项有效两分钟，点选会检查备份、浏览和目标还原权限，并沿用原备注。取消、换世界或发起人断线会使选项失效。仅有备份权限的玩家请管理员选择后重新执行。后台请求立即结束，定时计划按原间隔继续。旧偏好作为「上次使用」显示。专服按服务端世界会话计算，玩家重连会继续沿用该会话的选择。
 
 ## 文件位置与加载时机
 
 - 全局配置：`config/minebackup.properties`。
 - 世界自动化：`config/minebackup/worlds/<SHA-256>.properties`。
-- 专服还原状态与辅助文件：`config/minebackup/restart/`。
+- 专服还原状态与辅助文件：`config/minebackup/restart/v3/`。
 
 客户端初始化时读取全局配置。Minecraft 服务端启动时加载全局配置和当前世界配置；单机打开存档时也会启动集成服务端。
 手动修改全局文件后需要重启服务端或重新打开存档。`/mb auto start` 和
@@ -55,7 +57,7 @@ MineBackup 加载时会把已知全局配置重写成标准形式，因此不要
 | `updateCheck.enabled` | `true` | `true` 或 `false` | 客户端 | 启动客户端时检查 MineBackup-Mod 新版本。 |
 | `dedicatedRestore.mode` | `SIDECAR` | `SIDECAR` 或 `DISABLED` | 专用服务端 | 启用内置 Sidecar 的安全还原交接。 |
 | `dedicatedRestore.restartScript` | 空 | 路径字符串 | 专用服务端 | 明确指定重启脚本；留空时从服务端工作目录自动查找。 |
-| `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | 整数 `1..60` | 专用服务端 | 停服前等待 Sidecar 成功订阅的时间。 |
+| `dedicatedRestore.sidecarStartTimeoutSeconds` | `5` | 整数 `1..60` | 专用服务端 | 停服前等待 Sidecar 核对当前交接并报告就绪的时间。 |
 | `dedicatedRestore.worldReleaseTimeoutSeconds` | `8` | 整数 `1..120` | 专用服务端 | 等待世界文件可释放的时间。 |
 | `dedicatedRestore.operationTimeoutSeconds` | `3600` | 整数 `30..86400` | 专用服务端 | 已交接还原操作的最长等待时间。 |
 
@@ -121,18 +123,21 @@ MineBackup 无法识别机器的安全状态，而还原世界必然涉及卸载
 
 ## 权限
 
-Fabric 26.1 使用 Minecraft 原生权限 Atom。集成服务端的存档房主和服务端控制台始终直通。
-其他调用者依次通过 `minebackup:command/admin`、具体能力节点或原版管理员权限
-（OP 等级 2）授权，以保持升级兼容。
+Fabric 1.21.11、Fabric 26.x 和 NeoForge 26.1–26.1.2 使用 Minecraft 原生权限节点。
+集成服务端房主直接授权，其他调用者使用 `minebackup:command/admin`、具体能力节点或原版管理员权限（OP 等级 2）。专用服务端控制台具有管理员权限。
+
+Fabric 1.21–1.21.8、NeoForge 1.21–1.21.8 及 Forge 1.20–1.20.4 授权集成服务端房主，专服指令使用 OP 等级 2。下表中的权限节点适用于使用原生节点的目标。
 
 | 权限节点 | 对应指令 |
 |---|---|
 | `minebackup:command/backup` | `/mb save`、`/mb backup` |
 | `minebackup:command/restore` | `/mb checkout <branch>`, `/mb restore`、`/mb confirm`、`/mb stop` |
-| `minebackup:command/browse` | `/mb checkout`, `/mb list configs`、`/mb list folders`、`/mb list backups` |
+| `minebackup:command/browse` | `/mb status`、`/mb checkout`、`/mb list configs`、`/mb list folders`、`/mb list backups` |
 | `minebackup:command/target_backup` | `/mb target backup` |
-| `minebackup:command/target_restore` | `/mb target restore` |
+| `minebackup:command/target_restore` | `/mb target restore`，与浏览权限一起授权改选项目 |
 | `minebackup:command/automation` | `/mb auto start`、`/mb auto stop`、`/mb auto status` |
+| `minebackup:command/cloud_upload` | `/mb cloud upload` 和上传回执 |
+| `minebackup:command/cloud_history_pull` | `/mb cloud sync-history` 和历史拉取回执 |
 | `minebackup:command/admin` | 全部 MineBackup 指令 |
 
 帮助、指令发现和补全会按能力过滤。备份列表仅向拥有当前世界还原权限的调用者显示还原按钮。
@@ -160,4 +165,4 @@ MineBackup 不内置玩家角色表或 ACL 编辑器，权限管理仍由服务�
 - 分别验证 `BACKUP`、`REMIND` 和无人在线时的提醒行为。
 - 手动完成一次备份后，用 `/mb auto status` 确认下次时间已重新计算。
 
-`/mb checkout` 显示当前世界的分支。`/mb checkout <分支名>` 预览并确认切换。操作说明和复测步骤见[分支切换人工验收](BRANCH-CHECKOUT-zh.md)。
+各目标验收结果见[维护矩阵](MANUAL-MATRIX-zh.md)。分支切换与云历史操作见[分支切换人工验收](BRANCH-CHECKOUT-zh.md)。

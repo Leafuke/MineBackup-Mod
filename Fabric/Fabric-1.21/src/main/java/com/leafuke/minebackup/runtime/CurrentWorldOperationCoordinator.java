@@ -1,37 +1,46 @@
 package com.leafuke.minebackup.runtime;
 
 import com.leafuke.minebackup.MineBackup;
+import com.leafuke.minebackup.api.v2.BranchCheckoutRequest;
+import com.leafuke.minebackup.api.v2.BranchCheckoutResult;
+import com.leafuke.minebackup.api.v2.BackupCatalogDetailsResult;
+import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
+import com.leafuke.minebackup.api.v2.BackupCatalogResult;
+import com.leafuke.minebackup.api.v2.BackupDetail;
+import com.leafuke.minebackup.api.v2.BackupEntry;
 import com.leafuke.minebackup.api.v2.BackupId;
 import com.leafuke.minebackup.api.v2.BackupProtectionRequest;
 import com.leafuke.minebackup.api.v2.BackupProtectionResult;
-import com.leafuke.minebackup.api.v2.BackupCatalogRequest;
-import com.leafuke.minebackup.api.v2.BackupCatalogResult;
 import com.leafuke.minebackup.api.v2.BackupRequest;
 import com.leafuke.minebackup.api.v2.BackupResult;
 import com.leafuke.minebackup.api.v2.OperationFailure;
 import com.leafuke.minebackup.api.v2.OperationHandle;
 import com.leafuke.minebackup.api.v2.OperationPhase;
+import com.leafuke.minebackup.api.v2.OperationPresentation;
 import com.leafuke.minebackup.api.v2.OperationSnapshot;
 import com.leafuke.minebackup.api.v2.OperationType;
-import com.leafuke.minebackup.api.v2.OperationPresentation;
+import com.leafuke.minebackup.api.v2.RestoreCancelRequest;
+import com.leafuke.minebackup.api.v2.RestoreCancelResult;
 import com.leafuke.minebackup.api.v2.RestoreExecutionPolicy;
 import com.leafuke.minebackup.api.v2.RestoreRequest;
 import com.leafuke.minebackup.api.v2.RestoreResult;
-import com.leafuke.minebackup.knotlink.protocol.KnotLinkRequest;
+import com.leafuke.minebackup.interop.InteropWire;
 import com.leafuke.minebackup.knotlink.KnotLinkCommunicationException;
-import com.leafuke.minebackup.api.v2.RestoreCancelRequest;
-import com.leafuke.minebackup.api.v2.RestoreCancelResult;
+import com.leafuke.minebackup.knotlink.protocol.KnotLinkRequest;
 import com.leafuke.minebackup.knotlink.protocol.KnotLinkResponse;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.CompletionStage;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.LongSupplier;
@@ -48,6 +57,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
         void onSubmitted(InternalRestoreHandle handle);
     }
+
+    private long restoreGeneration;
+
+    synchronized long restoreGeneration() { return restoreGeneration; }
 
     private final KnotLinkGateway knotLink;
     private final ScheduledExecutorService scheduler;
@@ -80,6 +93,128 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     interface Cleanup {
         void finish(WorldOperationSession.Token token, OperationPresentation presentation,
                     OperationFailure failure, Runnable complete);
+    }
+
+    private InteropRequests interop;
+
+    synchronized void useInterop(InteropRequests gateway) {
+        interop = gateway;
+        capabilitySource(gateway::capabilities);
+    }
+
+    synchronized void observe(com.leafuke.minebackup.interop.InteropSnapshot value) {
+        if (active == null || !active.id().equals(value.operation()) || ending.contains(active))
+            return;
+        if (value.state().equals("unresolved")) {
+            unconfirmed(value.operation());
+            return;
+        }
+        if (active instanceof BranchCheckoutHandle checkout) {
+            if (value.result() != null) {
+                var result = checkout.terminal(value);
+                if (result != null) completeCheckout(checkout, result);
+            }
+            return;
+        }
+        if (value.result() == null) return;
+        String outcome = value.result().get("outcome").getAsString();
+        OperationFailure failure =
+                outcome.equals("succeeded")
+                        ? null
+                        : new OperationFailure(
+                                outcome.equals("cancelled")
+                                        ? OperationFailure.Code.BACKEND_CANCELLED
+                                        : value.kind().equals("restore")
+                                                ? OperationFailure.Code.RESTORE_FAILED
+                                                : OperationFailure.Code.BACKEND_REJECTED,
+                                value.result().has("code")
+                                        ? value.result().get("code").getAsString()
+                                        : outcome);
+        if (active instanceof BackupOperationHandle backup) {
+            if (failure != null) {
+                finishBackup(
+                        backup,
+                        outcome.equals("cancelled")
+                                ? BackupResult.Outcome.CANCELLED
+                                : BackupResult.Outcome.FAILED,
+                        null,
+                        failure);
+                return;
+            }
+            String effect = value.result().get("effect").getAsString();
+            String ref =
+                    value.result().has("backupRef")
+                            ? value.result().get("backupRef").getAsString()
+                            : null;
+            if (backup.protectedBackup) {
+                backup.protectionConfirmed = confirmsProtection(value);
+                if (!backup.protectionConfirmed) {
+                    failBackup(
+                            backup,
+                            OperationFailure.Code.PROTOCOL_ERROR,
+                            "invalid_protection_receipt");
+                    return;
+                }
+                backup.reused = effect.equals("reused");
+            }
+            finishBackup(
+                    backup,
+                    switch (effect) {
+                        case "unchanged" -> BackupResult.Outcome.NO_CHANGES;
+                        case "copied" -> BackupResult.Outcome.COPIED;
+                        default -> BackupResult.Outcome.CREATED;
+                    },
+                    ref,
+                    null);
+        } else if (active instanceof RestoreOperationHandle restore) {
+            if (value.recoveryPending()) {
+                unconfirmed(value.operation());
+                return;
+            }
+            // The local handle includes rejoin when a controlled exit is in progress.
+            if ("waiting".equals(value.followUp())
+                    || "eligible".equals(value.reopen()) && value.followUp() == null) return;
+            if (failure != null)
+                finishRestore(
+                        restore,
+                        outcome.equals("cancelled")
+                                ? RestoreResult.Outcome.CANCELLED
+                                : RestoreResult.Outcome.FAILED,
+                        failure);
+            else if (java.util.Set.of("openFailed", "abandoned", "unconfirmed")
+                    .contains(java.util.Objects.toString(value.followUp(), "")))
+                finishRestore(
+                        restore,
+                        RestoreResult.Outcome.RESTORED_REJOIN_FAILED,
+                        new OperationFailure(OperationFailure.Code.REJOIN_FAILED, "rejoin_failed"));
+            else finishRestore(restore, RestoreResult.Outcome.RESTORED, null);
+        }
+    }
+
+    private static boolean confirmsProtection(com.leafuke.minebackup.interop.InteropSnapshot value) {
+        var result = value.result();
+        String effect = result.get("effect").getAsString();
+        return result.has("important") && result.get("important").getAsBoolean()
+                && result.has("backupRef") && (effect.equals("created") || effect.equals("reused"));
+    }
+
+    synchronized boolean invalidProtectionReceipt(com.leafuke.minebackup.interop.InteropSnapshot value) {
+        return active instanceof BackupOperationHandle backup && backup.protectedBackup
+                && backup.id().equals(value.operation()) && value.result() != null
+                && value.result().get("outcome").getAsString().equals("succeeded") && !confirmsProtection(value);
+    }
+
+    synchronized void unconfirmed(UUID id) {
+        if (active == null || !active.id().equals(id)) return;
+        if (active instanceof BranchCheckoutHandle checkout)
+            completeCheckout(checkout, checkout.result(BranchCheckoutResult.Outcome.UNCONFIRMED,
+                    new OperationFailure(OperationFailure.Code.CROSS_PROCESS_STATE_UNCERTAIN, "result_unknown")));
+        if (active instanceof BackupOperationHandle backup)
+            failBackup(
+                    backup, OperationFailure.Code.CROSS_PROCESS_STATE_UNCERTAIN, "result_unknown");
+        if (active instanceof RestoreOperationHandle restore)
+            failRestore(
+                    restore, OperationFailure.Code.CROSS_PROCESS_STATE_UNCERTAIN, "result_unknown");
     }
 
     synchronized void bindLifecycle(BooleanSupplier connected, Cleanup cleanup) {
@@ -186,7 +321,9 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     synchronized void checkSessionTimeout() {
-        if (session != null && !ending.contains(active) && session.expired()) {
+        if (active instanceof BranchCheckoutHandle checkout && nanoTime.getAsLong() - checkout.started >= Duration.ofMinutes(15).toNanos())
+            unconfirmed(checkout.id());
+        if (interop == null && session != null && !ending.contains(active) && session.expired()) {
             var timeout = session.timeout();
             if (timeout.code() == OperationFailure.Code.REJOIN_FAILED && active instanceof RestoreOperationHandle restore) {
                 finishRestore(restore, RestoreResult.Outcome.RESTORED_REJOIN_FAILED,
@@ -220,7 +357,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             presentation = activePresentation();
             if (session != null) session.finishing();
         }
-        OperationFailure failure = result instanceof BackupResult backup ? backup.failure().orElse(null)
+        OperationFailure failure = result instanceof BranchCheckoutResult checkout ? checkout.failure().orElse(null)
+                : result instanceof BackupResult backup ? backup.failure().orElse(null)
                 : result instanceof RestoreResult restore ? restore.failure().orElse(null) : null;
         Runnable complete = () -> {
             synchronized (this) {
@@ -275,6 +413,11 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     BackupOperationHandle startBackup(BackupRequest request, boolean protect) {
+        return startBackup(request, protect, null);
+    }
+
+    BackupOperationHandle startBackup(BackupRequest request, boolean protect,
+            com.leafuke.minebackup.interop.InteropClient.Binding expected) {
         Objects.requireNonNull(request, "request");
         if (request.parameters().containsKey("protect")) throw new IllegalArgumentException("Use backupProtectedCurrent for protection");
         UUID requestId = UUID.randomUUID();
@@ -294,6 +437,15 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                         OperationFailure.Code.BUSY,
                         "Another current-world operation is active");
             }
+            var binding = interop == null ? null : interop.client().binding();
+            if (expected != null && binding != expected)
+                return rejectedBackup(request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+            if (binding != null && binding.id() == null)
+                return rejectedBackup(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
+            if (interop != null && binding == null) {
+                var failure = interop.unavailableBackup();
+                return rejectedBackup(request, failure.code(), failure.message());
+            }
             if (!signalConnected.getAsBoolean()) return rejectedBackup(request,
                     OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
             handle = new BackupOperationHandle(
@@ -310,7 +462,52 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         return handle;
     }
 
+    synchronized OperationHandle<BranchCheckoutResult> checkout(BranchCheckoutRequest request) {
+        if (closed || !serverAvailable.getAsBoolean()) return BranchCheckoutHandle.refused(request,
+                new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "no_active_server"));
+        if (hasActiveOperation()) return BranchCheckoutHandle.refused(request, new OperationFailure(OperationFailure.Code.BUSY, "busy"));
+        var client = interop.client();
+        var binding = client.binding();
+        var failure = BranchCatalog.unavailable(interop, binding);
+        if (failure != null) return BranchCheckoutHandle.refused(request, failure);
+        var selected = request.selection();
+        var tip = selected.tip();
+        if (!BranchCatalog.matches(tip.branch(), binding) || !binding.world().session().equals(selected.sessionId())
+                || !binding.id().equals(selected.bindingId()))
+            return BranchCheckoutHandle.refused(request, new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "stale_binding"));
+        if (!signalConnected.getAsBoolean()) return BranchCheckoutHandle.refused(request,
+                new OperationFailure(OperationFailure.Code.CONNECTION_CLOSED, "signal_disconnected"));
+        var handle = new BranchCheckoutHandle(request, nanoTime.getAsLong());
+        restoreGeneration++;
+        active = handle;
+        startSession(handle, true);
+        if (active != handle) return handle;
+        var options = InteropWire.object("branchId", tip.branch().branchId(), "updateId", tip.updateId(), "preview", selected.preview());
+        client.submit(binding, handle.id(), "checkout", null, options).whenComplete((receipt, error) -> {
+            synchronized (this) {
+                if (active != handle || ending.contains(handle)) return;
+                if (error != null) completeCheckout(handle, BranchCheckoutResult.refused(tip, KnotLinkCommunicationException.failure(error)));
+                else handle.transition(OperationPhase.RUNNING);
+            }
+        });
+        return handle;
+    }
+
+    private void completeCheckout(BranchCheckoutHandle handle, BranchCheckoutResult result) {
+        var phase = switch (result.outcome()) {
+            case SWITCHED, ALREADY_CURRENT, SWITCHED_REJOIN_FAILED, RESTART_HANDOFF_ACCEPTED -> OperationPhase.SUCCEEDED;
+            case REJECTED, UNSUPPORTED, STALE_TARGET -> OperationPhase.REJECTED;
+            case CANCELLED -> OperationPhase.CANCELLED;
+            case FAILED, UNCONFIRMED -> OperationPhase.FAILED;
+        };
+        finishHandle(handle, phase, result);
+    }
+
     InternalRestoreHandle restoreCurrent(RestoreRequest request) {
+        return restoreCurrent(request, null);
+    }
+
+    InternalRestoreHandle restoreCurrent(RestoreRequest request, com.leafuke.minebackup.interop.InteropClient.Binding expected) {
         Objects.requireNonNull(request, "request");
         restoreCommand(UUID.randomUUID(), request).serialize();
         RestoreOperationHandle handle;
@@ -329,21 +526,69 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                         "Another current-world operation is active");
             }
 
-            if (!signalConnected.getAsBoolean()) return rejectedRestore(request,
-                    OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
+            if (interop != null) {
+                var binding = interop.client().binding();
+                if (expected != null && expected != binding)
+                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+                if (binding != null && binding.id() == null) {
+                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
+                }
+                if (binding == null || !signalConnected.getAsBoolean()) {
+                    var failure = interop.unavailableBackup();
+                    return rejectedRestore(request, failure.code(), failure.message());
+                }
+            } else if (!signalConnected.getAsBoolean()) {
+                return rejectedRestore(request, OperationFailure.Code.CONNECTION_CLOSED,
+                        "KnotLink signal channel is not connected");
+            }
             seconds = request.executionPolicy() == RestoreExecutionPolicy.IMMEDIATE
                     ? 0
                     : request.countdownSeconds().orElseGet(() -> Math.clamp(configuredCountdownSeconds.getAsInt(), 0, 300));
             OperationPhase initial = seconds == 0
                     ? OperationPhase.SUBMITTING
                     : OperationPhase.COUNTING_DOWN;
+            restoreGeneration++;
             handle = new RestoreOperationHandle(UUID.randomUUID(), request, initial);
+            handle.selectedBinding = expected;
             handle.bindControls(
                     () -> remaining(handle),
                     () -> confirm(handle),
                     () -> cancel(handle));
             active = handle;
 
+            if (interop != null && request.backupId().isEmpty()) {
+                handle.resolvingLatest = true;
+                interop.latest(null)
+                        .whenComplete(
+                                (ref, error) -> {
+                                    synchronized (this) {
+                                        if (active != handle || handle.phase().isTerminal()) return;
+                                        if (error != null) {
+                                            var failure = KnotLinkCommunicationException.failure(error);
+                                            failRestore(handle, failure.code(), failure.message());
+                                            return;
+                                        }
+                                        handle.pinnedRef = ref;
+                                        handle.resolvingLatest = false;
+                                        if (seconds == 0) {
+                                            submitRestore(handle);
+                                            return;
+                                        }
+                                        restoreDeadlineNanos =
+                                                nanoTime.getAsLong()
+                                                        + Duration.ofSeconds(seconds).toNanos();
+                                        lastAnnouncedSecond = seconds;
+                                        countdownFuture =
+                                                scheduler.scheduleAtFixedRate(
+                                                        () -> tickCountdown(handle),
+                                                        1,
+                                                        1,
+                                                        TimeUnit.SECONDS);
+                                        notifyCountdown("started", () -> countdownListener.onStarted(handle, seconds));
+                                    }
+                                });
+                return handle;
+            }
             if (seconds > 0) {
                 restoreDeadlineNanos = nanoTime.getAsLong() + Duration.ofSeconds(seconds).toNanos();
                 lastAnnouncedSecond = seconds;
@@ -380,7 +625,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         if (active == null || active.phase().isTerminal()) {
             return Optional.empty();
         }
-        OperationType type = active instanceof RestoreOperationHandle
+        OperationType type = active instanceof BranchCheckoutHandle ? OperationType.BRANCH_CHECKOUT : active instanceof RestoreOperationHandle
                 ? OperationType.RESTORE
                 : active instanceof BackupProtectionHandle ? OperationType.BACKUP_PROTECTION
                 : active instanceof CatalogOperationHandle
@@ -396,6 +641,13 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
     CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request) {
         Objects.requireNonNull(request, "request");
+        if (interop != null) {
+            return listCurrentBackupDetails(request).thenApply(result -> new BackupCatalogResult(
+                    result.outcome(),
+                    result.entries().stream().map(entry -> new BackupEntry(
+                            entry.backupId(), entry.createdAt(), OptionalLong.empty(), entry.label())).toList(),
+                    result.failure()));
+        }
         CatalogOperationHandle handle;
         synchronized (this) {
             if (closed || !serverAvailable.getAsBoolean()) {
@@ -453,6 +705,52 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         return handle.completion();
     }
 
+    CompletionStage<BackupCatalogDetailsResult> listCurrentBackupDetails(BackupCatalogRequest request) {
+        Objects.requireNonNull(request, "request");
+        if (interop == null) {
+            return listCurrentBackups(request).thenApply(result -> new BackupCatalogDetailsResult(
+                    result.outcome(),
+                    result.entries().stream().map(entry -> new BackupDetail(
+                            entry.backupId(), entry.createdAt(), Optional.empty(),
+                            Optional.of(entry.backupId().value()))).toList(),
+                    result.failure()));
+        }
+        var client = interop.client();
+        if (client.world() == null) {
+            return CompletableFuture.completedFuture(catalogFailure(
+                    new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "No active Minecraft server")));
+        }
+        var binding = client.binding();
+        if (binding == null) {
+            return CompletableFuture.completedFuture(catalogFailure(interop.unavailableBackup()));
+        }
+        if (binding.id() == null) {
+            return CompletableFuture.completedFuture(catalogFailure(
+                    new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "target_not_found")));
+        }
+        return client.catalog(binding, "backups", InteropWire.object("targetRef", binding.choice().target()))
+                .handle((rows, error) -> {
+                    if (error != null) {
+                        return catalogFailure(KnotLinkCommunicationException.failure(error));
+                    }
+                    if (client.binding() != binding) {
+                        return catalogFailure(
+                                new OperationFailure(OperationFailure.Code.NO_ACTIVE_SERVER, "stale_binding"));
+                    }
+                    try {
+                        return new BackupCatalogDetailsResult(BackupCatalogResult.Outcome.SUCCESS,
+                                BackupCatalogParser.parseInterop(rows), Optional.empty());
+                    } catch (IllegalArgumentException | IllegalStateException exception) {
+                        return catalogFailure(
+                                new OperationFailure(OperationFailure.Code.PROTOCOL_ERROR, "Invalid backup catalog"));
+                    }
+                });
+    }
+
+    private static BackupCatalogDetailsResult catalogFailure(OperationFailure failure) {
+        return new BackupCatalogDetailsResult(BackupCatalogResult.Outcome.FAILED, List.of(), Optional.of(failure));
+    }
+
     InternalRestoreHandle rejectRestoreRequest(
             RestoreRequest request,
             OperationFailure.Code code,
@@ -487,6 +785,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     void completeDedicatedHandoff() {
         RestoreOperationHandle restore;
         synchronized (this) {
+            if (active instanceof BranchCheckoutHandle checkout) {
+                completeCheckout(checkout, checkout.result(BranchCheckoutResult.Outcome.RESTART_HANDOFF_ACCEPTED, null));
+                return;
+            }
             restore = active instanceof RestoreOperationHandle candidate ? candidate : null;
         }
         if (restore != null) {
@@ -494,7 +796,14 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         }
     }
 
+    synchronized String requestedBackup(UUID id) {
+        if (active instanceof RestoreOperationHandle restore && restore.id().equals(id))
+            return restore.pinnedRef != null ? restore.pinnedRef : restore.request().backupId().map(BackupId::value).orElse("");
+        return "";
+    }
+
     synchronized OperationPresentation activePresentation() {
+        if (active instanceof BranchCheckoutHandle checkout) return checkout.request.presentation();
         if (active instanceof RestoreOperationHandle restore) {
             return restore.request().presentation();
         }
@@ -588,6 +897,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
         synchronized (this) {
             current = active;
         }
+        if (current instanceof BranchCheckoutHandle && preserveActiveRestore) return;
         if (current instanceof RestoreOperationHandle restore
                 && preserveActiveRestore
                 && (restore.phase() == OperationPhase.SUBMITTING
@@ -641,7 +951,10 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
 
     private void submitRestore(RestoreOperationHandle handle) {
         synchronized (this) {
-            if (active != handle || handle.phase().isTerminal() || !handle.claimSubmission()) {
+            if (active != handle
+                    || handle.phase().isTerminal()
+                    || handle.resolvingLatest
+                    || !handle.claimSubmission()) {
                 return;
             }
             if (handle.phase() == OperationPhase.COUNTING_DOWN) {
@@ -652,13 +965,19 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                 failRestore(handle, OperationFailure.Code.CONNECTION_CLOSED, "KnotLink signal channel is not connected");
                 return;
             }
+            if (handle.selectedBinding != null && interop.client().binding() != handle.selectedBinding) {
+                failRestore(handle, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+                return;
+            }
             startSession(handle, true);
             if (active != handle || handle.phase().isTerminal()) return;
         }
         notifyCountdown("submitted", () -> countdownListener.onSubmitted(handle));
 
         KnotLinkRequest command = restoreCommand(handle.id(), handle.request());
-        safeQuery(command).whenComplete((response, error) -> {
+        if (handle.pinnedRef != null) command.field("file", handle.pinnedRef);
+        var submission = handle.selectedBinding == null ? safeQuery(command) : interop.query(command, handle.selectedBinding);
+        submission.whenComplete((response, error) -> {
             if (error != null) {
                 OperationFailure failure = KnotLinkCommunicationException.failure(error);
                 if (awaitUncertainSubmission(handle, failure)) return;
@@ -754,17 +1073,6 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     private int remainingSecondsLocked() {
         long remainingNanos = Math.max(0L, restoreDeadlineNanos - nanoTime.getAsLong());
         return (int) Math.ceil(remainingNanos / 1_000_000_000.0);
-    }
-
-    private static void notifyCountdown(String phase, Runnable notification) {
-        try {
-            notification.run();
-        } catch (RuntimeException | LinkageError exception) {
-            MineBackup.LOGGER.warn(
-                    "Failed to deliver restore countdown {} notification; continuing operation.",
-                    phase,
-                    exception);
-        }
     }
 
     private synchronized void handleBackupSignal(
@@ -970,9 +1278,12 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     private void failForShutdown(AbstractOperationHandle<?> current, String message) {
+        if (current instanceof BranchCheckoutHandle checkout) { unconfirmed(checkout.id()); return; }
         if (current instanceof BackupOperationHandle backup) {
+            if(interop!=null){unconfirmed(backup.id());return;}
             failBackup(backup, OperationFailure.Code.SERVER_STOPPED, message);
         } else if (current instanceof RestoreOperationHandle restore) {
+            if(interop!=null && restore.phase()!=OperationPhase.COUNTING_DOWN){unconfirmed(restore.id());return;}
             failRestore(restore, OperationFailure.Code.SERVER_STOPPED, message);
         } else if (current instanceof BackupProtectionHandle protection) {
             failProtection(protection, OperationFailure.Code.SERVER_STOPPED, message);
@@ -1120,5 +1431,13 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             current = active;
         }
         failForShutdown(current, "MineBackup runtime closed");
+    }
+
+    private static void notifyCountdown(String phase, Runnable notification) {
+        try {
+            notification.run();
+        } catch (RuntimeException | LinkageError exception) {
+            MineBackup.LOGGER.warn("Failed to deliver restore countdown {} notification; continuing operation.", phase, exception);
+        }
     }
 }

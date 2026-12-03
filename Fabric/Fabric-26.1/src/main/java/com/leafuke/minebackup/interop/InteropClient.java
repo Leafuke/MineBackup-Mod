@@ -28,6 +28,10 @@ public final class InteropClient implements AutoCloseable {
             String scope,
             String label,
             Set<String> capabilities, String appVersion) {
+        public Choice {
+            capabilities = Set.copyOf(capabilities);
+        }
+
         public Choice(Endpoint endpoint, String target, String scope, String label, Set<String> capabilities) {
             this(endpoint, target, scope, label, capabilities, "");
         }
@@ -40,10 +44,22 @@ public final class InteropClient implements AutoCloseable {
         }
     }
 
-    public record Binding(World world, Choice choice, UUID id) {
-        public Endpoint endpoint() {
-            return choice.endpoint();
+    /** A backend-issued binding is also the identity held by admitted world operations. */
+    public static final class Binding {
+        private final World world;
+        private final UUID id;
+        private volatile Choice choice;
+
+        public Binding(World world, Choice choice, UUID id) {
+            this.world = world;
+            this.choice = choice;
+            this.id = id;
         }
+
+        public World world() { return world; }
+        public UUID id() { return id; }
+        public Choice choice() { return choice; }
+        public Endpoint endpoint() { return choice.endpoint(); }
     }
 
     public record Observation(String backend, InteropSnapshot snapshot) {}
@@ -132,6 +148,10 @@ public final class InteropClient implements AutoCloseable {
 
     private volatile World world;
     private volatile Binding binding;
+    // Protected by this client's monitor. Refreshing declarations keeps active operation bindings intact.
+    private CompletableFuture<Status> explicitCapabilityDiscovery;
+    private long capabilityGeneration;
+    private boolean capabilitySignalConnected;
     private volatile Status status = new Status("offline", "", List.of());
     private volatile Subscription subscriber;
     private volatile boolean closed, handoff;
@@ -231,6 +251,44 @@ public final class InteropClient implements AutoCloseable {
 
     public Binding binding() {
         return handoffPending || !routeVerified ? null : binding;
+    }
+
+    public record CapabilitySnapshot(Choice choice, boolean bound, long generation, String detail) {}
+
+    public synchronized CompletableFuture<CapabilitySnapshot> capabilitySnapshot(boolean refresh) {
+        World origin = world;
+        CompletableFuture<Status> pendingDiscovery;
+        if (refresh) {
+            pendingDiscovery = choose(origin, Selection.REFRESH, "");
+            if (origin != null && pendingDiscovery == discovery && pendingDiscovery != explicitCapabilityDiscovery) {
+                // A forced API discovery invalidates previews even if the declarations are identical.
+                explicitCapabilityDiscovery = pendingDiscovery;
+                capabilityGeneration++;
+            }
+        } else if (discoveryWorld == origin && discovery != null && !discovery.isDone()) {
+            pendingDiscovery = discovery;
+        } else {
+            return CompletableFuture.completedFuture(currentCapabilities(origin));
+        }
+        // Each caller owns its continuation, never the shared discovery future.
+        return pendingDiscovery.thenApply(ignored -> currentCapabilities(origin));
+    }
+
+    private synchronized CapabilitySnapshot currentCapabilities(World origin) {
+        if (closed || handoff || world != origin) return new CapabilitySnapshot(null, false, 0, "stale_binding");
+        Binding current = binding();
+        if (current == null) return new CapabilitySnapshot(null, false, 0, status.code());
+        boolean connected = signalConnected();
+        if (connected != capabilitySignalConnected) {
+            capabilitySignalConnected = connected;
+            capabilityGeneration++;
+        }
+        return new CapabilitySnapshot(current.choice(), current.id() != null, capabilityGeneration, "");
+    }
+
+    private void advanceCapabilityGeneration() {
+        capabilityGeneration++;
+        capabilitySignalConnected = signalConnected();
     }
 
     public boolean signalConnected() {
@@ -507,14 +565,21 @@ public final class InteropClient implements AutoCloseable {
             if (!releaseRoute(origin)) return new Status("busy", detail, List.copyOf(candidates));
         }
         Preference nextPreference = saved.remember(chosen, action == Selection.FIX);
-        if (binding != null && binding.world() == origin && binding.choice().equals(chosen)
-                && signalConnected() && restartProof == null) {
+        boolean sameRoute = old != null && old == binding && old.world() == origin
+                && !differentTarget && old.endpoint().sameProcess(chosen.endpoint()) && restartProof == null;
+        if (sameRoute && signalConnected()) {
             synchronized (this) {
                 if (world != origin) throw new Rejection("stale_binding");
                 if (explicit) {
                     savePreference(origin, nextPreference);
                     sessionChoice = chosen;
                 }
+                Choice previous = old.choice();
+                if (!routeVerified || !previous.capabilities().equals(chosen.capabilities())
+                        || !previous.appVersion().equals(chosen.appVersion())) {
+                    advanceCapabilityGeneration();
+                }
+                old.choice = chosen;
                 handoffPending = false;
                 routeVerified = true;
             }
@@ -547,7 +612,7 @@ public final class InteropClient implements AutoCloseable {
                 id = uuid(bound, "bindingId");
                 if (restartProof != null) restartProof.confirm(bound);
             }
-            Binding live = new Binding(origin, chosen, id);
+            Binding live = sameRoute && Objects.equals(old.id(), id) ? old : new Binding(origin, chosen, id);
             if (explicit && !authorized.call()) throw new Rejection("permission_denied");
             synchronized (this) {
                 if (world != origin || closed) throw new Rejection("stale_binding");
@@ -558,7 +623,9 @@ public final class InteropClient implements AutoCloseable {
                 routeVerified = restartProof == null;
                 detachSignal();
                 subscriber = next;
+                live.choice = chosen;
                 binding = live;
+                advanceCapabilityGeneration();
                 adopted = true;
             }
             if (live.id() != null) sync(live);
@@ -743,12 +810,12 @@ public final class InteropClient implements AutoCloseable {
                     || !uuid(hint, "sessionId").equals(origin.session())) return;
             integer(hint, "rev", 1, 9_007_199_254_740_991L);
             Binding b = binding;
-            if (b == null || b.world() != origin || !b.endpoint().equals(e)) return;
+            if (b == null || b.world() != origin || !b.endpoint().sameProcess(e)) return;
             UUID id = uuid(hint, "operationId");
             Watch w =
                     watches.computeIfAbsent(
                             id, k -> new Watch(e, origin.session(), id, null, null));
-            if (w.endpoint.equals(e)) poll(w, true);
+            if (w.endpoint.sameProcess(e)) poll(w, true);
         } catch (Exception ignored) {
             /* Unrelated or invalid advisory frames never run a game action. */
         }
@@ -1134,7 +1201,7 @@ public final class InteropClient implements AutoCloseable {
                 if (matches.size() != 1) continue;
                 var e = matches.getFirst();
                 var existing = watches.get(id);
-                if (existing != null && existing.endpoint.equals(e)) {
+                if (existing != null && existing.endpoint.sameProcess(e)) {
                     if (existing.detached) existing.next = 0;
                     existing.detached = false;
                     continue;
@@ -1201,7 +1268,7 @@ public final class InteropClient implements AutoCloseable {
         var active = world;
         var current = binding;
         return active == null || current != null && active == current.world()
-                && active.session().equals(watch.session) && current.endpoint().equals(watch.endpoint)
+                && active.session().equals(watch.session) && current.endpoint().sameProcess(watch.endpoint)
                 && ("backupAll".equals(watch.kind) || current.choice().target().equals(watch.target));
     }
 
@@ -1267,7 +1334,7 @@ public final class InteropClient implements AutoCloseable {
         if (w.kind == null) {
             Binding current = binding;
             if (current == null
-                    || !current.endpoint().equals(w.endpoint)
+                    || !current.endpoint().sameProcess(w.endpoint)
                     || value.step() == null && !current.choice().target().equals(value.target())) {
                 watches.remove(w.id, w);
                 return;
@@ -1290,7 +1357,7 @@ public final class InteropClient implements AutoCloseable {
         if (fresh) {
             Binding origin = binding;
             boolean visible = origin != null && origin.world() == world
-                    && origin.world().session().equals(w.session) && origin.endpoint().equals(w.endpoint);
+                    && origin.world().session().equals(w.session) && origin.endpoint().sameProcess(w.endpoint);
             if (showDiagnostics(w))
                 latest = new Observation(w.endpoint.display(), value);
             listener.snapshot(value, visible ? origin : null);
@@ -1304,7 +1371,7 @@ public final class InteropClient implements AutoCloseable {
         if (value.step() != null
                 && b != null
                 && b.world().session().equals(w.session)
-                && b.endpoint().equals(w.endpoint)
+                && b.endpoint().sameProcess(w.endpoint)
                 && value.step().session().equals(w.session)
                 && value.step().target().equals(b.choice().target())) {
             runStep(w, b, value);

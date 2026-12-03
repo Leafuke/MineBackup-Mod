@@ -15,6 +15,24 @@ public interface MineBackupApi {
 
     int apiVersion();
 
+    /** Capture this id with a submitted handle to recheck its original backend even after switching worlds. */
+    default java.util.Optional<java.util.UUID> linkedDomainId(){return java.util.Optional.empty();}
+
+    /**
+     * Allows callers to recheck a previously issued handle after an uncertain local observation.
+     */
+    default java.util.concurrent.CompletionStage<LinkedOperationStatus> observeOperation(
+            java.util.UUID domainId, java.util.UUID operationId) {
+        return java.util.concurrent.CompletableFuture.completedFuture(
+                new LinkedOperationStatus(
+                        domainId,
+                        operationId,
+                        java.util.Optional.empty(),
+                        java.util.Optional.of(
+                                new OperationFailure(
+                                        OperationFailure.Code.UNSUPPORTED, "unsupported"))));
+    }
+
     OperationHandle<BackupResult> backupCurrent(BackupRequest request);
 
     default OperationHandle<ProtectedBackupResult> backupProtectedCurrent(BackupRequest request) {
@@ -35,6 +53,45 @@ public interface MineBackupApi {
     OperationHandle<RestoreResult> restoreCurrent(RestoreRequest request);
 
     CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request);
+
+    /** Reads the current world's backup metadata. The returned ID can be used for restore. */
+    default CompletionStage<BackupCatalogDetailsResult> listCurrentBackupDetails(BackupCatalogRequest request) {
+        return listCurrentBackups(request).thenApply(result -> new BackupCatalogDetailsResult(
+                result.outcome(),
+                result.entries().stream()
+                        .map(entry -> new BackupDetail(entry.backupId(), entry.createdAt(),
+                                Optional.empty(), Optional.empty()))
+                        .toList(),
+                result.failure()));
+    }
+
+    /** Empty branch selects the active branch, or the source catalog on older backends. */
+    default CompletionStage<BackupView> listBackupView(String callerId, Optional<BranchRef> branch) {
+        return java.util.concurrent.CompletableFuture.completedFuture(BackupView.failed(
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
+
+    default CloudOperationHandle uploadBackup(String callerId, BackupReference backup) {
+        return CloudOperationHandle.unsupported(callerId);
+    }
+
+    /** Pulls the bound project's history metadata. Completion does not imply local payload availability. */
+    default CloudOperationHandle pullCloudHistory(String callerId) {
+        return CloudOperationHandle.unsupported(callerId);
+    }
+
+    /** Read branches for the current source, or preview one exact tip without issuing a world operation. */
+    default CompletionStage<BranchCatalogResult> listCurrentBranches(BranchCatalogRequest request) {
+        java.util.Objects.requireNonNull(request);
+        return java.util.concurrent.CompletableFuture.completedFuture(BranchCatalogResult.failed(
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
+
+    /** The caller owns user confirmation. Submit the selection obtained from a preview. */
+    default OperationHandle<BranchCheckoutResult> checkoutCurrentBranch(BranchCheckoutRequest request) {
+        return new CompletedOperationHandle<>(request.callerId(), BranchCheckoutResult.refused(request.selection().tip(),
+                new OperationFailure(OperationFailure.Code.UNSUPPORTED, "unsupported_option")));
+    }
 
     RuntimeStatus runtimeStatus();
 

@@ -2,6 +2,12 @@ package com.leafuke.minebackup.client;
 
 import com.leafuke.minebackup.MineBackup;
 import com.leafuke.minebackup.config.Config;
+import com.leafuke.minebackup.client.gui.ConfigEntry;
+import net.minecraft.world.level.storage.LevelResource;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.ModContainer;
+import net.neoforged.neoforge.common.NeoForge;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import com.leafuke.minebackup.restore.RestoreSession;
 import com.leafuke.minebackup.update.UpdateChecker;
 import net.minecraft.client.Minecraft;
@@ -20,7 +26,11 @@ public final class MineBackupClient {
     private static final AtomicReference<UpdateChecker.Result> updateResult = new AtomicReference<>();
     private static boolean updatePromptShown;
 
-    public static void initialize() {
+    public static void initialize(IEventBus modBus, ModContainer container) {
+        NeoForge.EVENT_BUS.addListener((ServerStartingEvent event) ->
+                WorldOpenGate.opened(event.getServer().getWorldPath(LevelResource.ROOT)));
+        modBus.addListener(LinkStatusScreen::registerNetwork);
+        ConfigEntry.register(modBus, container);
         Config.Snapshot config = Config.load();
         ClientHooks.register(new ClientHooks.Handler() {
             @Override
@@ -30,24 +40,11 @@ public final class MineBackupClient {
             }
 
             @Override
-            public void restoreFailed(Component message, java.util.function.BooleanSupplier current) {
-                ClientRejoinController.restoreFailed(Minecraft.getInstance(), message, current);
-            }
-
-            @Override
-            public void requestRejoin(RestoreSession.RejoinInfo info, RestoreUiMessages messages) {
+            public void showRestoreNotice(Component message, java.util.function.BooleanSupplier current) {
                 Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.requestRejoin(client, info, messages);
-                }
-            }
-
-            @Override
-            public void restoreFailed(Component message) {
-                Minecraft client = Minecraft.getInstance();
-                if (client != null) {
-                    ClientRejoinController.restoreFailed(client, message);
-                }
+                client.execute(() -> {
+                    if (current.getAsBoolean()) ClientRejoinController.showNotice(client, message);
+                });
             }
         });
 
@@ -63,6 +60,7 @@ public final class MineBackupClient {
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         Minecraft client = Minecraft.getInstance();
+        ConfigEntry.tick(client);
         showUpdateMessage(client);
         LanAutoReconnectController.onClientTick(client);
         ClientRejoinController.onClientTick(client);

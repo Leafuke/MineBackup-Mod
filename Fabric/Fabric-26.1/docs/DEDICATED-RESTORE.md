@@ -1,15 +1,10 @@
-# Dedicated-server restore operations
+# Dedicated-server restore and branch-switch operations
 
-MineBackup can hot-backup the current dedicated world and can coordinate
-`/mb restore` by transferring restore ownership to a restart sidecar. The
-generic `/mb target restore` command remains disabled on dedicated servers so
-it cannot bypass the current-world operation gate.
+MineBackup-Mod 4.0.0 coordinates `/mb restore` for the current world and branch switches on capable FolderRewind projects. The bundled Sidecar owns the restart after the server stops. Dedicated servers use the current-world command and its release gate.
 
 ## Configuration
 
-MineBackup writes `config/minebackup.properties`. If only
-`config/minebackup-auto.properties` exists, it is moved atomically on first
-load.
+The settings are in `config/minebackup.properties`. On first load, MineBackup moves the former `config/minebackup-auto.properties` file into place when the current file is missing.
 
 ```properties
 dedicatedRestore.mode=SIDECAR
@@ -19,61 +14,37 @@ dedicatedRestore.worldReleaseTimeoutSeconds=8
 dedicatedRestore.operationTimeoutSeconds=3600
 ```
 
-Set `mode=DISABLED` to reject dedicated restores during preflight. A relative
-`restartScript` is resolved against the server working directory; an absolute
-path is allowed. It must name a regular file.
+Use `mode=DISABLED` to disable this workflow during preflight. An explicit path may be absolute or relative to the server's working directory, and must point to a regular file. With the path blank, exactly one script in that directory must match:
 
-When the path is blank, MineBackup searches the working directory:
+- Windows uses `start.bat`, `start.cmd`, `run.bat`, or `run.cmd`.
+- Linux and macOS use `start.sh` or `run.sh`.
 
-- Windows: `start.bat`, `start.cmd`, `run.bat`, `run.cmd`
-- Linux/macOS: `start.sh`, `run.sh`
+The Sidecar runs Windows batch files through `cmd.exe /c` and Unix shell scripts through `/bin/sh`. It runs other explicitly configured files directly, so they must be executable. A missing or ambiguous script prevents commit. Disable the immediate auto-restart function of a hosting panel or wrapper before using Sidecar to restart the JVM.
 
-Exactly one candidate must exist. Zero or multiple candidates reject the
-restore before contacting FolderRewind, kicking players, or stopping the
-server. Windows batch files run through `cmd.exe /c`; Unix shell scripts run
-through `/bin/sh`; another explicitly configured file must be executable and
-is started directly.
+## Handoff and reopening
 
-MineBackup does not retry a failed script. Do not combine this feature with a
-panel or wrapper that immediately restarts the JVM after exit: that wrapper can
-race FolderRewind. Disable its immediate restart, or configure a script that
-launches one server instance and returns.
+1. MineBackup verifies the active world and the configured Sidecar environment, then submits the operation to the bound v3 backend. On the matching save-and-exit step, the mod saves players and worlds before preparing the handoff.
+2. A background worker writes the handoff record and starts the standalone Sidecar. The child reads the same operation, verifies its release step and writes a matching ready marker. The parent commits the handoff. After successful preparation, the game thread disconnects players and halts the server.
+3. After the parent JVM exits, the committed Sidecar requires three consecutive world-release probes before acknowledging release to the original operation. If the backend instance changes, it verifies the original domain and observes the existing operation through its successor.
+4. A definite disk result and an eligible reopen step allow the Sidecar to claim an expiring permit. It rechecks world release, creates the launch record under its lock, then starts the configured script once and acknowledges script creation or failure. Successful restoration, confirmed rollback or other safe terminal outcomes still require this reopen permission.
+5. The new server establishes its own world session and can acknowledge the pending handoff during binding. Players reconnect after the server is ready.
 
-## Handoff files and recovery
+An in-process `RESTART_HANDOFF_ACCEPTED` means the Sidecar has ownership. `RESTART_STARTED` reports that the script process was created. Verify actual Minecraft startup from the new server's logs and the backend operation. [API v2](API-v2.md) · [Manual acceptance checklist](MANUAL-DEDICATED-RESTORE-CHECKLIST.md)
 
-Cross-process state lives in `config/minebackup/restart/`, never inside the
-world:
+## Files and recovery
 
-- `active.properties`: atomic active session
-- `sidecar.ready`: proof that the sidecar subscribed successfully
-- `last-result.properties`: most recent terminal cross-process result
+Current handoff records live outside the world in `config/minebackup/restart/v3/<handoff-id>/`.
 
-On startup MineBackup removes transient files and exposes the retained result
-through `runtimeStatus()`. It never executes a retained script again.
+| File | Meaning |
+| --- | --- |
+| `handoff.json` | Original world, backend operation and launch arguments. |
+| `ready.json` and `committed.json` | Child readiness and parent commit for this handoff. |
+| `sidecar.lock` and `launch.json` | Exclusive ownership and one allowed script launch. |
+| `result.json` | The Sidecar's `scriptStarted`, `failed`, or `unconfirmed` outcome. |
+| `bound.json` | The successor world binding has acknowledged the handoff. |
 
-If the final state is `RESTART_FAILED`, repair the script and start the server
-manually. If it is `UNCERTAIN`, first verify that FolderRewind is no longer
-writing and that the world is internally consistent; then start manually.
-Never assume silence means FolderRewind failed safely.
+The mod exposes the retained result through `runtimeStatus()`. Keep the files available for diagnostics and let the owning process finalize live records. A startup may also display a retained 3.x result.
 
-## Operational flow
+If the state is `UNCERTAIN`, keep the server offline. Verify the original backend transaction and world consistency before reopening, especially if the backend is still doing recovery. For `RESTART_FAILED`, repair the script and start manually after confirming that the world is safe to open.
 
-1. MineBackup validates mode, restart script, session directory, and operation
-   gate before submitting `RESTORE current_save`.
-2. On matching `pre_hot_restore`, it validates again and saves players and all
-   worlds.
-3. A background worker atomically persists the session, launches the sidecar, and
-   waits for a ready marker matching the session UUID. The game thread does not
-   wait for child-process startup. A canceled/failed startup kills its child.
-4. Only then does it broadcast preparation, disconnect players, complete the
-   in-process handle as `RESTART_HANDOFF_ACCEPTED`, and call
-   `server.halt(false)`.
-5. The sidecar requires the parent JVM to exit and three stable world-release
-   probes before acknowledging world release once.
-6. An explicit success, failure, or cancellation permits one script launch.
-   An unknown outcome keeps the server offline.
-
-The sidecar classpath uses the physical mod JAR, including on NeoForge/Forge;
-loader virtual file-system roots cannot be passed to a standalone JVM. Optional
-wire-identity fields preserve opaque remote request IDs without changing the
-public handoff record constructor or replaying historical sessions.
+The standalone Sidecar uses the physical mod JAR and the game's Gson dependency. The server's Java installation and the Sidecar working directory must be available when the server stops.

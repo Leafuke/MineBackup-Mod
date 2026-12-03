@@ -1,9 +1,9 @@
 # MineBackup API v2
 
-API v2 is shipped in `com.leafuke.minebackup.api.v2`. It replaces the
-unreleased v1 API and deliberately exposes no Minecraft, Fabric, KnotLink, or
-chat component types. Completion callbacks are not guaranteed to run on a game
-thread.
+API v2 is shipped in `com.leafuke.minebackup.api.v2` on all eight maintained
+MineBackup-Mod 4.0.0 builds. Its public types are independent of Minecraft,
+loaders, KnotLink, and chat components. Completion callbacks may run on a
+worker thread. Dispatch game and UI work to the appropriate game thread.
 
 When several verified projects cover a world and it has no current selection,
 `backupCurrent` and `backupProtectedCurrent` complete as rejected with
@@ -18,8 +18,8 @@ proof that the backend stopped or that an archive is safe. Hot-backup timeout
 resumes automatic saving. No automatic retry is performed, and a late receipt
 cannot change an already-completed handle. Cleanup releases the originating
 session before invoking completion callbacks. Existing API v2 signatures and
-result types are unchanged. See [reliability validation](RELIABILITY-VALIDATION.md)
-for deadlines, legacy signal limitations, and real-game acceptance status.
+result types remain compatible. See the [interoperability guide](INTEROP-V3.md)
+and [manual validation matrix](MANUAL-MATRIX-zh.md).
 
 ```java
 MineBackupApi api = MineBackupApi.getInstance();
@@ -68,7 +68,7 @@ Stable slot arguments are:
 
 ## Read-only queries
 
-Fabric 26.1 reads the bound target's v3 backup catalog. Use the exact
+MineBackup-Mod 4.0.0 reads the bound target's v3 backup catalog. Use the exact
 `BackupId` for restore or protection. The adapter exposes the catalog label
 in `BackupEntry.comment()` and the creation time when supplied. Catalog order
 is undefined. A folder-copy target can complete without an archive ID.
@@ -93,8 +93,8 @@ backup ID. A catalog lookup only reads metadata.
 
 `runtimeStatus()` reports the environment, current operation, read-only
 automatic-backup schedule, dedicated restore availability, and the last
-persisted dedicated handoff result. API consumers cannot confirm or cancel
-another caller's restore and cannot modify `/mb auto`.
+persisted dedicated handoff result. This API reads the automation plan. Use
+the server's `/mb auto` commands to change that plan.
 
 `currentWorldAutomation()` is the complete read-only automation view. It
 returns `CurrentWorldAutomationState`, including current-world availability,
@@ -150,20 +150,20 @@ api.listCurrentBackups(BackupCatalogRequest.create("time_machine:browser"))
 Catalog order is undefined under the current protocol. Integrations should sort
 for display and tolerate absent time, size, and comment metadata.
 
-## MineBackup 3.4.0 compatible additions
+## Backend capabilities, diagnostics, and countdown cancellation
 
-All eight maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. `API_VERSION` stays 2 and existing public record constructors are unchanged. New methods have `UNSUPPORTED` defaults so older implementations remain loadable.
+All eight maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. These additions first appeared in 3.4.0. `API_VERSION` stays 2 and the existing public record constructors remain available. The default methods return `UNSUPPORTED` for implementations without those features.
 
-Backend queries are read-only and bypass the operation gate. Their origin must still be an active world when the reply arrives. Capability declarations and communication observations do not establish plugin or current-world readiness. Status fields are optional, and signal-channel connectivity is independent from query success.
+In 4.0.0 `backendCapabilities` projects the selected v3 target's advertised capabilities into the existing API result. A request created with `refreshed()` refreshes discovery first. `backendStatus` reads the v3 status catalog, with separate observations for query and signal. Fields can be absent. Capability and transport results are advisory; still handle rejection when submitting the operation. Older protocol routes are probed for read-only diagnostics.
 
 `cancelRestore(RestoreCancelRequest.create(callerId, operationUuid))` atomically cancels a matching restore only in `COUNTING_DOWN`. UUID possession is sufficient; callerId is attribution, not ownership. The result is `CANCELLED`, `NOT_PENDING`, `ALREADY_SUBMITTED`, or `UNSUPPORTED`. Cancellation never stops a submitted backend restore. Administrators retain the existing `/mb stop` behavior.
 
-See [backend diagnostics and cancellation examples](BACKEND-CAPABILITIES.md) for contracts and migration notes. `OperationFailure.message()` retains technical detail; user interfaces should localize the structured code. An addon requiring these newly added types needs MineBackup >=3.4.0 or explicit legacy linkage handling.
+Localize the structured `OperationFailure.code()` in user interfaces and retain `OperationFailure.message()` for diagnostics. Use the [interoperability guide](INTEROP-V3.md) for 4.0.0 and [3.4.0 diagnostics notes](BACKEND-CAPABILITIES.md) for the earlier wire contract.
 
 
-## 3.4.0 companion build: protected backups
+## Protected backups
 
-The eight maintained mod targets expose these additive API v2 methods without changing `API_VERSION` or the mod version:
+The eight maintained targets expose these additive API v2 methods:
 
 ```java
 api.setBackupProtection(BackupProtectionRequest.set("addon:pin", backupId, true));
@@ -173,16 +173,16 @@ api.backupProtectedCurrent(BackupRequest.create("addon:record", "Before the expe
 
 `setBackupProtection` returns `OperationHandle<BackupProtectionResult>`; query returns `CompletionStage<BackupProtectionResult>`. A successful result has an explicit `important` value. Rejection, unsupported implementations, communication errors and missing targets never become `false`. These methods operate only on the current bound world, share its operation gate, and query backend capabilities first. Callers enforce player authorization. Cancellation attribution does not confer authorization.
 
-`backupProtectedCurrent` returns `OperationHandle<ProtectedBackupResult>`. `CREATED` and `REUSED` require a named backup and confirmed protection; other outcomes are `CANCELLED`, `REJECTED`, `FAILED`, `UNSUPPORTED`. A reused backup keeps its original filename and version comment; the new request comment does not rename it. Full/smart compression remains configurable, but the effective source must be complete and unfiltered. No fallback or retry is performed. On Fabric 26.1 a successful folder-copy update returns `BackupResult.Outcome.COPIED` with an empty backup ID. Ordinary `backupCurrent` remains ordinary; the control parameter `protect` is reserved for the protected API.
+`backupProtectedCurrent` returns `OperationHandle<ProtectedBackupResult>`. `CREATED` and `REUSED` require a version reference and confirmed protection. Other outcomes are `CANCELLED`, `REJECTED`, `FAILED`, and `UNSUPPORTED`. A reused backup keeps its original name and comment. The effective source must be complete and unfiltered. A successful folder-copy update returns `BackupResult.Outcome.COPIED` with an empty backup ID. Use the protected API for the `protect` option.
 
-FolderRewind uses `BACKUP;protect=true`, `MARK_IMPORTANT`, and `GET_IMPORTANCE`. Protection is committed with the version/history transaction. Per-source `backup_success` is not a protected receipt; the final correlated `command_completed` must contain `result=created|reused`, `file`, and `important=true`. Pin queries describe retention annotations, not restore readiness. Completion callbacks need not run on a Minecraft thread.
+In 4.0.0 protection is confirmed by the correlated v3 receipt for the exact backup reference and its persistent protection flag. Querying a protection flag reports the version's retention annotation. Check backup readiness separately before requesting a restore.
 
 New methods have default unsupported implementations. An old JAR may not contain the new types at all: check method availability before loading an adapter that references them, as Time-Machine does. The same 3.4.0 number does not prove support.
 
-The public ID is still the backend filename. Backend compaction can replace or collide filenames; this change neither fixes that limitation nor provides permanent return tickets.
+Use the exact opaque backup reference from the backend. Labels and archive names are for display.
 
 
-## 3.4.0 companion build: per-request countdown and cached discovery
+## Per-request countdown and capability discovery
 
 ```java
 var request = RestoreRequest.backup("addon:travel", backupId).withCountdownSeconds(5);
@@ -193,13 +193,22 @@ api.backendCapabilities(BackendCapabilitiesRequest.create("addon:refresh").refre
 
 `RestoreRequest.countdownSeconds()` is optional. Its original six-argument constructor and factories remain available. An absent value uses the configured countdown; accepted operations freeze the effective value. Overrides accept 0–300 whole seconds, with zero submitting immediately. `immediate()` clears the override; a subsequent `withCountdownSeconds(...)` switches back to the specified countdown. Other copy methods preserve it. This is a local scheduling option, never a FolderRewind parameter or a global configuration edit.
 
-Capabilities share a world/connection-scoped cache with protected backup operations. Concurrent discovery coalesces; cancelling or timing out a caller's returned future cannot cancel the shared discovery. Successful snapshots remain cached until world/connection replacement or explicit refresh. Failures are throttled for five seconds; refresh bypasses this throttle. Refresh during an existing discovery joins that discovery. There is no periodic refresh and no automatic write retry.
+Successful capability snapshots carry a nonzero `generation()` for the current
+world and v3 binding. Ordinary reads share that generation. A completed explicit
+refresh advances it even when the backend advertises the same options. Changing
+world, project, or backend connection also invalidates the earlier generation.
+Concurrent callers share an in-flight discovery. Cancelling one caller's future
+leaves that discovery available to the others.
 
-`BackendCapabilitiesResult.generation()` distinguishes refreshed sessions even when the manifest is identical. The original four-argument constructor remains available (generation zero). A preview and confirmation should require the same generation and declarations. `BackendCapabilitiesRequest` preserves its original one-argument constructor. Signal disconnect/reconnect invalidates the cache; if the desktop backend changes without a detectable transport change, use explicit refresh.
+For a preview, store its generation and advertised options. At confirmation,
+read the current snapshot and require both to match. For checkout also use the
+exact branch selection returned by the preview. A query whose world has closed
+returns `UNAVAILABLE`. The original four-argument result constructor and
+one-argument request constructor remain available.
 
-The mod version and API major remain 3.4.0 and 2. Old same-version JARs may lack these additions. Probe method presence before using a typed countdown adapter; do not infer support from the version number.
+For older JARs, probe method presence before loading a typed countdown adapter.
 
-## Fabric 26.1 branch checkout
+## Branch checkout
 
 The current FolderRewind binding must be a single world in a version-history project. Discover both Java methods and the backend declarations `LIST_BRANCHES` and `CHECKOUT`. Other API v2 implementations may return `UNSUPPORTED`. Addons that also load against older JARs must isolate references to the new types until their presence is established.
 
@@ -232,7 +241,7 @@ Check `failure()` before reading entries. Show the preview's branch, target vers
 
 Persist `selection.tip().branch().domainId()` and `handle.id()` outside the world before it closes if the caller needs to observe the operation after JVM restart. `RESTART_HANDOFF_ACCEPTED` means the Sidecar owns the next step. Query `observeOperation(domainId, operationId)` for the actual disk result, branch tip, reopen status and successor handshake (`handoffConfirmed`). `SWITCHED_REJOIN_FAILED` records a successful branch change followed by a failed or unconfirmed return. `UNCONFIRMED` requires observing the same operation. A stale preview requires renewed user selection and confirmation. Branch checkout uses FolderRewind's independent safety snapshots to protect unbacked changes.
 
-### Fabric 26.1 cloud tasks and branch-scoped backup catalogs
+### Cloud tasks and branch-scoped backup catalogs
 
 `listBackupView(callerId, Optional.empty())` selects the active branch on a capable host. Pass a `BranchRef` from `listCurrentBranches` to inspect another branch. Check `failure()` first. The result includes its scope, active and viewed branch identities, divergence, revision and entries. Each entry identifies the backend domain, source and backup, with local presence and readiness reported separately. Earlier hosts return a flat or source-wide view. An explicit branch requires branch catalog support.
 

@@ -42,9 +42,9 @@ final class AutomationWelcomeMessage {
             }
         } else {
             boolean backup = state.mode() == CurrentWorldAutomationMode.BACKUP;
-            String nextRun = state.nextRun().map(TIME_FORMAT::format)
+            Component nextRun = state.nextRun().<Component>map(time -> Component.literal(TIME_FORMAT.format(time)))
                     .orElseGet(() -> Component.translatable(
-                            "minebackup.message.auto.status.next_pending").getString());
+                            "minebackup.message.auto.status.next_pending"));
             message = Component.translatable(
                     backup ? "minebackup.message.auto.welcome.enabled"
                             : "minebackup.message.auto.welcome.remind",
