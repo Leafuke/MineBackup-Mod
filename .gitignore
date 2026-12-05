@@ -80,3 +80,4 @@ replay_*.log
 /.claude/
 
 AGENTS.md
+*.gz

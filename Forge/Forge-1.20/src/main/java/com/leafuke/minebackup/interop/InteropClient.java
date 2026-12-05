@@ -401,7 +401,7 @@ public final class InteropClient implements AutoCloseable {
         return discovery;
     }
 
-    private record Inventory(List<Choice> choices, String problem, String detail, boolean incomplete) {}
+    private record Inventory(List<Choice> choices, String problem, String detail, boolean incomplete, boolean hasOfflineRecords) {}
 
     private Inventory scan(World origin) throws Exception {
         var candidates = new ArrayList<Choice>();
@@ -409,13 +409,16 @@ public final class InteropClient implements AutoCloseable {
         var routes = inventory.endpoints();
         String problem = "offline", detail = "";
         boolean unverified = inventory.incomplete();
+        boolean hasOfflineRecords = false;
         if (unverified) problem = "unverified";
         var legacyProjects = new HashMap<String, String>();
         var verifiedDomains = new HashSet<UUID>();
         for (Endpoint endpoint : routes) {
             int first = candidates.size();
+            boolean answeredHello = false;
             try {
                 var hello = hello(endpoint);
+                answeredHello = true;
                 if (!verifiedDomains.add(endpoint.domain()))
                     throw new Rejection("duplicate_domain");
                 String ready = string(hello, "minecraftInterop");
@@ -457,14 +460,24 @@ public final class InteropClient implements AutoCloseable {
                 if (matches.getAsJsonArray("targets").isEmpty())
                     candidates.add(
                             new Choice(endpoint, "", "none", endpoint.label(), Set.copyOf(caps), version));
-                if (problem.equals("offline")) {
+                if (!unverified && (problem.equals("offline") || problem.equals("backend_offline"))) {
                     problem = "target_not_found";
                     detail = endpoint.display();
                 }
             } catch (Exception error) {
                 candidates.subList(first, candidates.size()).clear();
+                String reason = code(error);
+                if (!answeredHello && "backend_offline".equals(reason)) {
+                    // The relay confirmed that this discovery record has no live responder.
+                    hasOfflineRecords = true;
+                    if ("offline".equals(problem)) {
+                        problem = reason;
+                        detail = endpoint.display();
+                    }
+                    continue;
+                }
                 unverified = true;
-                problem = code(error);
+                problem = reason;
                 detail = endpoint.display();
                 if (Set.of("duplicate_domain", "target_ambiguous", "storage_conflict").contains(problem)) {
                     candidates.clear();
@@ -473,7 +486,7 @@ public final class InteropClient implements AutoCloseable {
             }
         }
         if (routes.isEmpty() && !unverified && legacyDiagnostics) problem = diagnoseLegacy();
-        return new Inventory(List.copyOf(candidates), problem, detail, unverified);
+        return new Inventory(List.copyOf(candidates), problem, detail, unverified, hasOfflineRecords);
     }
 
     private Status discover(World origin, Selection action, String key, String scope, Callable<Boolean> authorized) throws Exception {
@@ -514,7 +527,7 @@ public final class InteropClient implements AutoCloseable {
             handoffPending = true;
             if (action != Selection.REFRESH) return new Status("busy", "", List.copyOf(candidates));
             var recoveryTarget = exact.stream().filter(restartProof::matches).toList();
-            if (recoveryTarget.size() != 1 || unverified) return routeStatus(origin, "recovery_required", "", List.of());
+            if (recoveryTarget.size() != 1 || unverified || inventory.hasOfflineRecords()) return routeStatus(origin, "recovery_required", "", List.of());
             wanted = recoveryTarget.get(0).key();
         }
         if (action == Selection.ASK) {
@@ -537,7 +550,9 @@ public final class InteropClient implements AutoCloseable {
             if (explicit) return new Status(unverified ? problem : "stale_ref", detail, List.copyOf(candidates));
             boolean connectionProblem = Set.of("offline", "backend_offline", "relay_unreachable", "response_timeout")
                     .contains(problem);
-            if (candidates.isEmpty() && connectionProblem && releasing == null) {
+            boolean preferredOffline = wanted != null && !unverified
+                    && (problem.equals("offline") || problem.equals("backend_offline"));
+            if (candidates.isEmpty() && connectionProblem && !preferredOffline && releasing == null) {
                 // Preserve the old binding identity until its software can be reached again.
                 routeVerified = false;
                 return routeStatus(origin, problem, detail, candidates);

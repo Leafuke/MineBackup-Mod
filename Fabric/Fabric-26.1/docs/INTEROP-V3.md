@@ -6,9 +6,9 @@ Version 4.0.0 uses Minecraft interoperability v3 on every maintained mod build. 
 
 ## 按世界选项目
 
-打开世界后，首次执行 `/mb backup [备注]` 会重新匹配。唯一匹配直接开始。多项匹配时，聊天展示软件、项目和来源范围。有权的发起人选择后，原备注随本次备份一同提交。选择在同一个服务端世界会话内共享。打开「常规 → 联动状态」可固定项目或恢复每次询问，也可用 `/mb status select <候选键>`、`/mb status fix <候选键>` 和 `/mb status ask`。固定项目失效时界面保留原选择，需恢复或明确改选。没有匹配来源时，可查看已选后端目录及指定来源的命令。[配置与权限](CONFIGURATION-zh.md#当前世界的备份项目)
+打开世界后，首次执行 `/mb backup [备注]` 会重新匹配。4.0.1 会跳过已确认离线的实例记录。未固定项目时，唯一匹配的在线项目直接开始。多项匹配时，聊天展示软件、项目和来源范围。有权的发起人选择后，原备注随本次备份一同提交。选择在同一个服务端世界会话内共享。打开「常规 → 联动状态」可固定项目或恢复每次询问，也可用 `/mb status select <候选键>`、`/mb status fix <候选键>` 和 `/mb status ask`。固定项目离线时会保留选择。可以启动原软件，或用 `/mb status ask` 解除固定并重新匹配。没有匹配来源时，可查看已选后端目录及指定来源的命令。[配置与权限](CONFIGURATION-zh.md#当前世界的备份项目)
 
-A unique match starts immediately. With several matches, the first manual backup asks an authorized caller to choose and retains the comment. The selection is shared for the server-world session. Pinning persists across sessions. If a pinned project is unavailable, restore it or explicitly select another one.
+In 4.0.1, confirmed offline instances are skipped. Without a pin, a single matching online project starts immediately. With several matches, the first manual backup asks an authorized caller to choose and retains the comment. The selection is shared for the server-world session. Pinning persists across sessions. If a pinned project is unavailable, restore it or explicitly select another one.
 
 ## 热备、还原与副本
 
@@ -25,7 +25,7 @@ Hot backup drains queued POI and saved-data writes before the backend reads the 
 - `/mb status` 或「联动状态」显示当前世界的端点、项目匹配、绑定和已有操作回执。查询和信号通道各有状态。
 - 旧端点可接受只读能力探测。识别到旧协议时，用提供 Minecraft 联动 v3 的主程序建立绑定。KnotLink 帧沿用原编码。
 - 若本机 KnotLink 服务无法连接，检查它与主程序是否在运行。Windows 可在 FolderRewind「设置 → 预设 → Minecraft 入门预设」安装，也可查看[服务发布页](https://github.com/KnotLink-Protocol/KnotLinkService/releases)。
-- 接收回执中断时，应按原后端域和任务编号查询原事务。未知还原结果期间保持世界关闭。附属模组可用 `observeOperation(domainId, operationId)`。云任务可用 `/mb cloud status <后端域> <任务编号>`。[API v2](API-v2.md)
+- 接收回执中断时，应按原后端域和任务编号查询原事务。未知还原结果期间保持世界关闭。附属模组可用 `observeOperation(domainId, operationId)`。玩家可点击云任务消息中的「查询任务」，悬停查看完整命令。控制台可直接使用回显的 `/mb cloud status <后端域> <任务编号>`。[API v2](API-v2.md)
 
 手动备份向当前世界的玩家报告保存进度和结果。定时备份平时只报告结果。成功时优先显示备份软件给出的名称，查不到时显示备份编号。文件结果与重进提示分别确认磁盘和游戏状态。[玩家反馈人工验收](MANUAL-FEEDBACK-zh.md)
 

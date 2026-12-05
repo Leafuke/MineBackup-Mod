@@ -322,6 +322,52 @@ class InteropClientTest {
     }
 
     @Test
+    void offlineDiscoveryRecordsDoNotHideOnlineProjectsOrOverrideAPin() throws Exception {
+        UUID other = UUID.randomUUID(), otherDomain = UUID.randomUUID(), stale = UUID.randomUUID();
+        var otherState = new AtomicReference<>("backend_offline");
+        var originalOnline = new AtomicBoolean(true);
+        try (var link = client((inst, type, body, timeout) -> {
+            if (inst.equals(stale)) {
+                assertEquals("hello", type);
+                throw new Rejection("backend_offline");
+            }
+            if (inst.equals(other) && type.equals("hello")) {
+                if (!otherState.get().isEmpty()) throw new Rejection(otherState.get());
+                var hello = business(instance, type, body, timeout);
+                hello.addProperty("domainId", otherDomain.toString());
+                return hello;
+            }
+            if (inst.equals(instance) && type.equals("hello") && !originalOnline.get())
+                throw new Rejection("backend_offline");
+            return business(instance, type, body, timeout);
+        })) {
+            InteropFiles.writeObject(temp.resolve("endpoints").resolve(other + ".json"),
+                    object("format", 1, "protocolMajor", 3, "product", "minebackup", "instanceId", other,
+                            "domainId", otherDomain, "label", "other"));
+            InteropFiles.writeObject(temp.resolve("endpoints").resolve(stale + ".json"),
+                    object("format", 1, "protocolMajor", 3, "product", "minebackup", "instanceId", stale,
+                            "domainId", UUID.randomUUID(), "label", "offline"));
+            link.enter(Files.createDirectory(temp.resolve("world")), false);
+            assertEquals("connected", link.refresh().get().code());
+            String first = link.binding().choice().key();
+            otherState.set("response_timeout");
+            assertEquals("response_timeout", link.refresh().get().code());
+            assertNull(link.binding());
+            otherState.set("");
+            assertEquals("target_selection_required", link.refresh().get().code());
+            assertEquals(2, link.status().choices().size());
+            assertEquals("connected", link.choose(link.world(), InteropClient.Selection.FIX, first).get().code());
+            originalOnline.set(false);
+            assertEquals("preferred_unavailable", link.refresh().get().code());
+            assertEquals(first, link.preference().pinned());
+            assertNull(link.binding());
+            otherState.set("backend_offline");
+            assertEquals("preferred_unavailable", link.refresh().get().code());
+            assertEquals(0, writes.get());
+        }
+    }
+
+    @Test
     void preservesConnectionDiagnosticsWhenTheCurrentBackendStops() throws Exception {
         var problem = new AtomicReference<>("");
         try (var link = client((inst, type, body, timeout) -> {

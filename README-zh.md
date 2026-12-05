@@ -17,7 +17,7 @@ MineBackup-Mod 让你在 Minecraft 聊天框里备份当前世界、查找还原
 1. **在托管世界的 Windows 电脑上打开 FolderRewind。** 进入「设置 → 预设」，展开「入门预设」，点击「Minecraft 入门预设」中的「一键安装」。预设会启用 MineRewind 插件（模组 4.0 需要 1.11.0+）。如果缺少用于连接游戏的 KnotLink 服务，按提示打开并完成安装器即可。[下载 FolderRewind](https://folderrewind.top/download/)
 2. 回到 FolderRewind 首页，选择「新建备份项目 → Minecraft」，勾选正在玩的 Java 世界。核对存档路径，选一个存档目录以外的位置保存备份，再创建项目。要在游戏里挑选历史还原点，备份方式请选择「版本备份」。[查找世界与创建项目](https://folderrewind.top/docs/guides/minecraft/quick-start)
 3. 按下表选好 Minecraft 版本和加载器，下载对应的模组 JAR。单机或 LAN 房主把它放进游戏实例的 `mods` 目录，专用服使用服务端的 `mods` 目录。Fabric 同时安装对应游戏版本的 **Fabric API**。[下载 MineBackup-Mod](https://github.com/Leafuke/MineBackup-Mod/releases)
-4. 保持备份软件运行。打开世界，输入 `/mb status` 查看项目，再输入 `/mb backup 准备打末影龙`。如果有多个项目匹配，按聊天提示选择一个即可继续。看到备份成功后，输入 `/mb list backups`，就能按日期和备注找到这次备份。
+4. 保持备份软件运行。打开世界，输入 `/mb status` 查看项目，再输入 `/mb backup 准备打末影龙`。未固定项目时会自动使用唯一匹配的在线项目；多个项目匹配时，按聊天提示选择。看到备份成功后，输入 `/mb list backups`，就能按日期和备注找到这次备份。
 
 **使用第一代 MineBackup（1.17.0+）的玩家**可以从首次设置向导选择存档和备份位置，并按提示安装 KnotLink 服务。完成向导后，从第 3 步安装游戏模组。Spigot 或 Paper 服主请使用 MineBackupPlugin。[下载 MineBackup](https://github.com/Leafuke/MineBackup/releases) · [Spigot/Paper 安装指南](https://folderrewind.top/docs/guides/minecraft/minebackup-plugin)
 
@@ -70,7 +70,7 @@ Fabric 1.21.9–1.21.10 已归档，仓库保留 3.3.2 源码。[维护版本的
 | `/mb checkout [分支]` | 列出分支，或预览切换到指定分支。 |
 | `/mb cloud upload [备份]` | 选择要上传的备份，或直接上传指定版本。 |
 | `/mb cloud sync-history` | 将项目的云端历史记录合入本地。 |
-| `/mb cloud status <后端域> <任务编号>` | 用提交时返回的两个标识查询云任务。 |
+| `/mb cloud status <后端域> <任务编号>` | 玩家可直接点击聊天里的「查询任务」，控制台可执行回显的完整命令。 |
 
 ## 教程与开发
 

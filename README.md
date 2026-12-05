@@ -17,7 +17,7 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 1. **Open FolderRewind on the Windows computer that hosts the world.** In **Settings → Presets**, expand **Starter presets** and click **Install preset** under **Minecraft starter preset**. The preset enables the MineRewind plugin. MineBackup-Mod 4.0 requires MineRewind 1.11.0 or later when used with FolderRewind. If the local KnotLink service is missing, follow the prompts to open and finish its installer. This service connects the game to FolderRewind. [Download FolderRewind](https://folderrewind.top/en/download/)
 2. From Home, choose **New backup project → Minecraft** and select the Java world you play in. Check the save path, choose a backup destination outside the world folder, and create the project. Choose **Version history** as the backup method to keep individual restore points. [Find your world and create a project](https://folderrewind.top/en/docs/guides/minecraft/quick-start)
 3. Choose the mod JAR for your Minecraft version and loader from the table below. Put it in the `mods` directory of the instance hosting the world. For singleplayer or LAN, use the host's game instance. On a dedicated server, use the server instance. Fabric also requires **Fabric API** for that Minecraft version. [Download MineBackup-Mod](https://github.com/Leafuke/MineBackup-Mod/releases)
-4. Leave your backup application running. Enter the world and run `/mb status` to check the project, then `/mb backup Before the Ender Dragon fight`. If several projects match, choose one in chat to continue. After the success message, use `/mb list backups` to find the entry by date and comment.
+4. Leave your backup application running. Enter the world and run `/mb status` to check the project, then `/mb backup Before the Ender Dragon fight`. With no pin, the mod uses the only matching online project, or asks you to choose if several match. After the success message, use `/mb list backups` to find the entry by date and comment.
 
 **Using the original MineBackup application (1.17.0+)?** Its first-run wizard lets you select your saves, choose a backup destination, and install KnotLink. After the wizard, continue at step 3 to install the game mod. Spigot and Paper servers use MineBackupPlugin. [Download MineBackup](https://github.com/Leafuke/MineBackup/releases) · [Spigot/Paper installation guide](https://folderrewind.top/en/docs/guides/minecraft/minebackup-plugin)
 
@@ -70,7 +70,7 @@ Run `/mb help` in game to see the commands available to you. Branch switching re
 | `/mb checkout [branch]` | List branches or preview a switch to the named branch. |
 | `/mb cloud upload [backup]` | Choose a backup to upload or submit the specified version. |
 | `/mb cloud sync-history` | Import the project's cloud history into local history. |
-| `/mb cloud status <domain> <operation>` | Look up a cloud task with the two identifiers returned on submission. |
+| `/mb cloud status <domain> <operation>` | Click **Check task** in chat, or run the full command printed in the server console. |
 
 ## Guides and development
 
