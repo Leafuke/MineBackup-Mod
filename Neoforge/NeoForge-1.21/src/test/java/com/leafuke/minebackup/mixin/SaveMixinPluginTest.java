@@ -1,5 +1,6 @@
 package com.leafuke.minebackup.mixin;
 
+import com.leafuke.minebackup.runtime.PendingSavedDataWrites;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
@@ -35,6 +36,7 @@ class SaveMixinPluginTest {
     void appliesAccessorForPendingWrites() {
         storage.fields.add(new FieldNode(0, "pendingWriteFuture", FUTURE, null, null));
         assertTrue(SaveMixinPlugin.shouldApplySavedDataAccessor(bytecode, STORAGE));
+        assertTrue(PendingSavedDataWrites.class.isAssignableFrom(SavedDataStorageAccessor.class));
     }
 
     @Test

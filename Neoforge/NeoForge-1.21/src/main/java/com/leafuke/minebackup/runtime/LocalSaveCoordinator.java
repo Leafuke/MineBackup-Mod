@@ -1,10 +1,10 @@
 package com.leafuke.minebackup.runtime;
 
 import com.leafuke.minebackup.MineBackup;
-import com.leafuke.minebackup.mixin.SavedDataStorageAccessor;
 import com.leafuke.minebackup.mixin.SectionStorageAccessor;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.DimensionDataStorage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -43,11 +43,15 @@ public final class LocalSaveCoordinator {
             // Vanilla drains its dirty POI queue using the storage format of this game version.
             poi.tick(() -> true);
             writes.add(((SectionStorageAccessor) poi).minebackup$regionStorage().synchronize(true));
-            if (level.getDataStorage() instanceof SavedDataStorageAccessor storage) {
-                // Since 1.21.2, an earlier autosave can still have writes queued.
-                writes.add(storage.minebackup$pendingWrites());
-            }
+            collectSavedDataWrites(level.getDataStorage(), writes);
         }
         return CompletableFuture.allOf(writes.toArray(CompletableFuture<?>[]::new));
+    }
+
+    static void collectSavedDataWrites(DimensionDataStorage storage, List<CompletableFuture<?>> writes) {
+        // Only the ordinary interface can be loaded when the accessor is skipped on 1.21/1.21.1.
+        if (storage instanceof PendingSavedDataWrites asyncStorage) {
+            writes.add(asyncStorage.minebackup$pendingWrites());
+        }
     }
 }
