@@ -3,6 +3,7 @@ package com.leafuke.minebackup.mixin;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
+import org.spongepowered.asm.service.IClassBytecodeProvider;
 import org.spongepowered.asm.service.MixinService;
 
 import java.io.IOException;
@@ -15,8 +16,13 @@ public final class SaveMixinPlugin implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (!mixinClassName.endsWith(".SavedDataStorageAccessor")) return true;
+        return shouldApplySavedDataAccessor(MixinService.getService().getBytecodeProvider(), targetClassName);
+    }
+
+    static boolean shouldApplySavedDataAccessor(IClassBytecodeProvider bytecode, String targetClassName) {
         try {
-            ClassNode target = MixinService.getService().getBytecodeProvider().getClassNode(targetClassName, false);
+            // ModLauncher exposes the transformed class that the accessor will actually target.
+            ClassNode target = bytecode.getClassNode(targetClassName);
             if (target.fields.stream().anyMatch(field ->
                     field.name.equals("pendingWriteFuture") && field.desc.equals(FUTURE))) {
                 return true;
