@@ -33,6 +33,7 @@ jobs:
             "Fabric/Fabric-26.1/gradle.properties"
             "Fabric/Fabric-26.2/gradle.properties"
             "Fabric/Fabric-26.3/gradle.properties"
+            "Fabric/Fabric-26.4/gradle.properties"
             "Neoforge/NeoForge-1.21/gradle.properties"
             "Neoforge/NeoForge-26.1/gradle.properties"
             "Forge/Forge-1.20/gradle.properties"
@@ -98,6 +99,11 @@ jobs:
             minecraft: 26.3
             java: '25'
             project_dir: Fabric/Fabric-26.3
+          - id: fabric-26.4
+            loader: fabric
+            minecraft: 26.4
+            java: '25'
+            project_dir: Fabric/Fabric-26.4
           - id: neoforge-1.21
             loader: neoforge
             minecraft: 1.21

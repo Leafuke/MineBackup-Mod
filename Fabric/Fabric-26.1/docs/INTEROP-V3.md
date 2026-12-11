@@ -37,9 +37,19 @@ Hot backup drains queued POI and saved-data writes before the backend reads the 
 
 - `/mb cloud upload` 打开上传列表，带备份参数时上传精确选中的版本。一代按桌面单条上传规则处理归档和附属元数据，按项目设置发布索引。Smart 备份还原需要相应的前序归档。二代报告版本及依赖的发布结果。
 - `/mb cloud sync-history` 拉取并合入项目的云历史元数据，世界继续运行。记录可先于备份数据到达，需要准备载荷的版本带有标记。计数沿用后端单位，一代为历史记录，二代为历史包。
+- 支持云端还原的 MineBackup 或 FolderRewind 桌面端启用自动下载后，玩家可以在 `/mb list backups` 或 `/mb restore` 补全中选择可下载的版本。主程序会在世界在线时下载并校验所需归档，成功后才请求保存退出。无参 `/mb restore` 沿用主程序的默认选点规则。
 - 上传与拉取历史各自要求目标声明能力及调用者拥有相应权限。云连接和凭据在主程序中管理。[配置与权限](CONFIGURATION-zh.md#权限)
 
 On capable FolderRewind version projects, the backup browser follows the active branch by default and can inspect another branch. Switching branches uses the separate checkout preview. MineBackup shows a flat catalog. Cloud upload selects one existing backup. History sync imports metadata while the world keeps running. The desktop application manages cloud credentials.
+
+With a supported MineBackup or FolderRewind desktop backend and automatic restore downloads enabled, select an eligible cloud version in `/mb list backups` or `/mb restore` completion. The desktop app downloads and verifies the required archives while the world stays online. It requests save and exit after verification succeeds. Omitting the backup retains the backend's default selection.
+
+## 云端还原人工验收
+
+1. 两代桌面端分别用隔离世界验证纯云端完整备份和缺少本地前序归档的增量备份。同步历史后从桌面历史页选中版本，确认一次还原即可下载并恢复。
+2. 保持游戏在线，从列表按钮和 `/mb restore` 补全分别选中可下载版本。检查下载期间仍可游戏，专服在归档通过校验及 Sidecar 就绪后才停服，恢复后只启动一次重启脚本。
+3. 关闭自动下载、移除一个云端依赖、制造下载超时或校验失败。检查提示、游戏继续运行及世界文件未被还原。下载期间退出并打开另一世界，确认原操作无法推进新世界的退出或还原。
+4. 用旧后端检查本地备份的列表、补全和还原。用支持云端还原的后端核对无参指令的选点规则、二代的活动分支范围，以及云历史同步后的候选版本。
 
 ## 验证资料
 

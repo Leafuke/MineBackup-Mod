@@ -34,6 +34,7 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 | Fabric | 26.1–26.1.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.3 | Mojang, unobfuscated | 25 |
+| Fabric | 26.4 | Mojang, unobfuscated | 25 |
 | NeoForge | 1.21–1.21.8 | Parchment | 21 |
 | NeoForge | 26.1–26.1.2 | Mojang, unobfuscated | 25 |
 | Forge | 1.20–1.20.4 | Mojang | 17 |
@@ -52,7 +53,7 @@ Run `/mb help` in game to see the commands available to you. Branch switching re
 | `/mb status` | Check the connection and see which projects include this world. |
 | `/mb backup [comment]` | Back up the current world with an optional comment. |
 | `/mb list backups [current [page]]` | Browse backups of the current world by page. |
-| `/mb restore [backup]` | Restore the selected backup, or the latest backup if omitted. |
+| `/mb restore [backup]` | Restore the selected backup, or the latest backup if omitted. Fabric 26.1 can download files for a selected cloud version when the desktop backend supports it. |
 | `/mb confirm` | Submit the pending restore immediately. |
 | `/mb stop` | Cancel a restore during its countdown. |
 | `/mb save` | Save player and world data to disk. |

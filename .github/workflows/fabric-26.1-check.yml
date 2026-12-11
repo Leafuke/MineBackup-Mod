@@ -8,6 +8,7 @@ on:
       - "Fabric/Fabric-26.1/**"
       - "Fabric/Fabric-26.2/**"
       - "Fabric/Fabric-26.3/**"
+      - "Fabric/Fabric-26.4/**"
       - "Neoforge/NeoForge-1.21/**"
       - "Neoforge/NeoForge-26.1/**"
       - "Forge/Forge-1.20/**"
@@ -28,6 +29,7 @@ on:
       - "Fabric/Fabric-26.1/**"
       - "Fabric/Fabric-26.2/**"
       - "Fabric/Fabric-26.3/**"
+      - "Fabric/Fabric-26.4/**"
       - "Neoforge/NeoForge-1.21/**"
       - "Neoforge/NeoForge-26.1/**"
       - "Forge/Forge-1.20/**"
@@ -61,6 +63,8 @@ jobs:
           - project: Fabric/Fabric-26.2
             java: "25"
           - project: Fabric/Fabric-26.3
+            java: "25"
+          - project: Fabric/Fabric-26.4
             java: "25"
           - project: Neoforge/NeoForge-1.21
             java: "21"

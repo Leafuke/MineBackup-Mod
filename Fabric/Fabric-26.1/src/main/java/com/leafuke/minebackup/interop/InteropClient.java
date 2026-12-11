@@ -440,7 +440,7 @@ public final class InteropClient implements AutoCloseable {
                     if (!refs.add(string(t, "targetRef"))) throw new Rejection("target_ambiguous");
                     if (!Set.of("world", "container").contains(string(t, "scope"))) throw new Rejection("target_unverified");
                     var targetCapabilities = new HashSet<>(caps);
-                    for (String feature : List.of("branchCheckout", "branchBackupCatalog", "cloudUpload", "cloudHistoryPull"))
+                    for (String feature : List.of("branchCheckout", "branchBackupCatalog", "cloudUpload", "cloudHistoryPull", "restoreCloud"))
                         if (!t.has(feature) || !bool(t, feature)) targetCapabilities.remove(feature);
                     candidates.add(
                             new Choice(

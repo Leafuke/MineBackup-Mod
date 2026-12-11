@@ -102,7 +102,8 @@ public final class CommandSuggestions {
         return MineBackup.api().listBackupView("minebackup:command", java.util.Optional.empty())
                 .toCompletableFuture().handle((view, error) -> {
                     if (error != null || view.failure().isPresent()) return builder.build();
-                    var entries = view.entries().stream().filter(entry -> entry.ready())
+                    var entries = view.entries().stream()
+                            .filter(entry -> entry.ready() || capability == CommandCapability.RESTORE && entry.cloudRestorable())
                             .map(com.leafuke.minebackup.api.v2.BackupView.Entry::detail).toList();
                     return currentBackupSuggestions(builder, new BackupCatalogDetailsResult(
                             BackupCatalogResult.Outcome.SUCCESS, entries, java.util.Optional.empty()), ZoneId.systemDefault());

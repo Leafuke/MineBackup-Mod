@@ -67,8 +67,10 @@ final class BackupViews {
                 continue; // Older FolderRewind source catalogs may repeat a version reused by several checkpoints.
             }
             boolean local = !row.has("local") || InteropWire.bool(row, "local");
+            boolean cloudRestorable = b.choice().capabilities().contains("restoreCloud")
+                    && row.has("cloudRestorable") && InteropWire.bool(row, "cloudRestorable");
             entries.add(new BackupView.Entry(new BackupReference(b.endpoint().domain(), b.choice().target(), detail.backupId()),
-                    detail, local, row.has("ready") ? InteropWire.bool(row, "ready") : local));
+                    detail, local, row.has("ready") ? InteropWire.bool(row, "ready") : local, cloudRestorable));
         }
         return new BackupView(scope, active, viewed, divergent, revision, entries, Optional.empty());
     }

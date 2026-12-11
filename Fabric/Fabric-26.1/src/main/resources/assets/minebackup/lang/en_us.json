@@ -14,6 +14,9 @@
   "minebackup.cloud.empty": "No matching backups.",
   "minebackup.cloud.upload": "[Upload]",
   "minebackup.cloud.nonlocal": "[Requires preparation]",
+  "minebackup.cloud.restore_download": "[Downloads on restore]",
+  "minebackup.interop.restore_cloud_download_failed": "Could not download the backup data needed for this restore. Check the cloud connection and backup application.",
+  "minebackup.interop.restore_verification_failed": "Could not verify the backup data for this restore. Check the backup application.",
   "minebackup.cloud.prev": "[Previous]",
   "minebackup.cloud.next": "[Next]",
   "minebackup.cloud.restore_warning": "Restore backup %2$s from branch %1$s over this world? The active branch will remain %3$s.",
@@ -238,7 +241,7 @@
 
   "minebackup.help.summary.save": "Save the current player and world data",
   "minebackup.help.summary.backup_current": "Back up the current world",
-  "minebackup.help.summary.restore_current": "Restore the current world, using the latest backup when file is omitted",
+  "minebackup.help.summary.restore_current": "Restore the current world. Selecting a cloud backup can download missing files first. Omit the file to use the latest backup.",
   "minebackup.help.summary.restore_confirm": "Run the pending hot restore immediately",
   "minebackup.help.summary.restore_stop": "Cancel the pending hot restore countdown",
   "minebackup.help.summary.backup_target": "Back up a selected config and folder",

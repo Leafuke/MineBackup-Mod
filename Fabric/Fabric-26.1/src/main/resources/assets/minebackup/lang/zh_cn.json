@@ -14,6 +14,9 @@
   "minebackup.cloud.empty": "没有符合条件的备份。",
   "minebackup.cloud.upload": "[上传]",
   "minebackup.cloud.nonlocal": "[需准备]",
+  "minebackup.cloud.restore_download": "[还原时下载]",
+  "minebackup.interop.restore_cloud_download_failed": "无法下载此次还原所需的备份数据。请检查云连接和备份软件。",
+  "minebackup.interop.restore_verification_failed": "无法验证此次还原所需的备份数据。请查看备份软件。",
   "minebackup.cloud.prev": "[上一页]",
   "minebackup.cloud.next": "[下一页]",
   "minebackup.cloud.restore_warning": "将用「%1$s」的备份「%2$s」覆盖当前世界，活动分支仍为「%3$s」。确认还原？",
@@ -238,7 +241,7 @@
 
   "minebackup.help.summary.save": "保存当前玩家和世界数据",
   "minebackup.help.summary.backup_current": "备份当前世界",
-  "minebackup.help.summary.restore_current": "还原当前世界，省略文件时使用最新备份",
+  "minebackup.help.summary.restore_current": "还原当前世界。明确选择云备份时可先下载缺失文件，省略备份时使用最新备份。",
   "minebackup.help.summary.restore_confirm": "立即执行正在倒计时的热还原",
   "minebackup.help.summary.restore_stop": "取消正在倒计时的热还原",
   "minebackup.help.summary.backup_target": "备份指定配置和文件夹",

@@ -119,6 +119,9 @@ public final class InteropRequests implements KnotLinkGateway {
                         yield CompletableFuture.completedFuture(error("unsupported_option"));
                     if (kind.equals("RESTORE") && !opts.has("backupRef"))
                         yield CompletableFuture.completedFuture(error("stale_ref"));
+                    if (opts.has("allowCloudDownload") && (!kind.equals("RESTORE") || explicit
+                            || !b.choice().capabilities().contains("restoreCloud")))
+                        yield CompletableFuture.completedFuture(error("unsupported_option"));
                     if (kind.equals("MARK_IMPORTANT")) {
                         var result = new CompletableFuture<KnotLinkResponse>();
                         marks.put(id, result);
@@ -321,6 +324,10 @@ public final class InteropRequests implements KnotLinkGateway {
                         case "restore_whitelist", "backup_whitelist" ->
                                 opts.add("whitelist", array(v));
                         case "restore_preserve_paths" -> opts.add("preservePaths", array(v));
+                        case "allow_cloud_download" -> {
+                            if (!"true".equals(v)) throw new IllegalArgumentException(k);
+                            opts.addProperty("allowCloudDownload", true);
+                        }
                         case "protect",
                                 "important",
                                 "preserve_player_data",

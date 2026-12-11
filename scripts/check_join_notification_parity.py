@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check join-notification preferences and each maintained target's own translations."""
+"""Check join-notification preferences and translations for each maintained target."""
 
 import json
 from pathlib import Path
@@ -9,14 +9,23 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "Fabric/Fabric-26.1"
+SHARED_SOURCES = {ROOT / "Fabric/Fabric-26.4": ROOT / "Fabric/Fabric-26.3"}
 PACKAGE = Path("src/main/java/com/leafuke/minebackup")
 LANG = Path("src/main/resources/assets/minebackup/lang")
 KEY = "automation.joinStatusNotification.mode"
 PREFIX = "minebackup.message.auto.welcome."
 
 
+def source_path(project, relative):
+    path = project / relative
+    shared_project = SHARED_SOURCES.get(project)
+    if shared_project is not None and not path.is_file():
+        return shared_project / relative
+    return path
+
+
 def config_contract(project):
-    source = (project / PACKAGE / "config/Config.java").read_text(encoding="utf-8")
+    source = source_path(project, PACKAGE / "config/Config.java").read_text(encoding="utf-8")
     enum = re.search(r"public enum JoinStatusNotificationMode \{(.*?)\n    \}", source, re.S)
     default = re.search(
         r"JOIN_STATUS_NOTIFICATION_MODE_DEFAULT\s*=\s*JoinStatusNotificationMode\.(\w+)",
@@ -30,7 +39,7 @@ def config_contract(project):
 
 
 def language_contract(project, locale):
-    data = json.loads((project / LANG / (locale + ".json")).read_text(encoding="utf-8"))
+    data = json.loads(source_path(project, LANG / (locale + ".json")).read_text(encoding="utf-8"))
     return {key: value for key, value in data.items() if key.startswith(PREFIX)}
 
 

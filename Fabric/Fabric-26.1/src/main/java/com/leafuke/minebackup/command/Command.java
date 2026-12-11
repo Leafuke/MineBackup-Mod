@@ -371,6 +371,11 @@ public final class Command {
         RestoreRequest request = file == null || file.isBlank()
                 ? RestoreRequest.latest(callerId(source))
                 : RestoreRequest.file(callerId(source), file);
+        var binding = expected == null ? MineBackup.knotLink().client().binding() : expected;
+        if (request.backupId().isPresent() && CloudCommands.available(binding, "restoreCloud")) {
+            request = request.withParameter("allow_cloud_download", "true");
+            expected = binding;
+        }
         OperationHandle<RestoreResult> handle = MineBackup.restoreSelected(request, expected);
         observeRestore(source, handle);
         return handle.phase() == OperationPhase.REJECTED ? 0 : 1;
