@@ -1,0 +1,72 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+	archivesName = "minebackup-fabric-${minecraft_version}"
+}
+
+repositories {
+	exclusiveContent {
+		forRepository { maven { url = 'https://api.modrinth.com/maven' } }
+		filter { includeGroup 'maven.modrinth' }
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	compileOnly "maven.modrinth:modmenu:${modmenu_version}"
+	testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
+}
+
+// Compile the shared files against 26.4. Local files replace matching 26.3 paths.
+sourceSets.main {
+	[java, resources].each { sources ->
+		def sharedDir = layout.projectDirectory.dir("../Fabric-26.3/src/main/${sources.name}")
+		def localDir = layout.projectDirectory.dir("src/main/${sources.name}")
+		def sharedPath = sharedDir.asFile.toPath().normalize()
+		sources.srcDir sharedDir
+		sources.exclude { entry ->
+			entry.file.toPath().startsWith(sharedPath) && localDir.file(entry.path).asFile.isFile()
+		}
+	}
+}
+
+processResources {
+	def metadata = [version: project.version, minecraft_version: minecraft_version,
+	                loader_version: loader_version, fabric_api_version: fabric_api_version]
+	inputs.properties metadata
+	filesMatching('fabric.mod.json') { expand metadata }
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+	withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 25
+}
+
+jar {
+	from('../../LICENSE') {
+		rename { 'LICENSE_minebackup' }
+	}
+}
+
+publishing {
+	publications {
+		create('mavenJava', MavenPublication) {
+			from components.java
+		}
+	}
+}
+
+apply from: '../../tests/shared-tests.gradle'

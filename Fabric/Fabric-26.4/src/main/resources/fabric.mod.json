@@ -1,0 +1,33 @@
+{
+	"schemaVersion": 1,
+	"id": "minebackup",
+	"version": "${version}",
+	"name": "MineBackup",
+	"description": "MineBackup Linking Mod - 与 MineBackup 主程序联动的存档备份模组",
+	"authors": ["Leafuke"],
+	"contact": {
+		"homepage": "https://folderrewind.top/",
+		"sources": "https://github.com/Leafuke/MineBackup-Mod"
+	},
+	"license": "MIT",
+	"icon": "assets/minebackup/icon.png",
+	"environment": "*",
+	"entrypoints": {
+		"main": ["com.leafuke.minebackup.MineBackup"],
+		"client": ["com.leafuke.minebackup.client.MineBackupClient"],
+		"modmenu": ["com.leafuke.minebackup.client.gui.ModMenuIntegration"]
+	},
+	"mixins": [
+		"minebackup.mixins.json",
+		{"config": "minebackup.client.mixins.json", "environment": "client"}
+	],
+	"suggests": {
+		"modmenu": "*"
+	},
+	"depends": {
+		"fabricloader": ">=${loader_version}",
+		"minecraft": "${minecraft_version}",
+		"java": ">=25",
+		"fabric-api": ">=${fabric_api_version}"
+	}
+}
