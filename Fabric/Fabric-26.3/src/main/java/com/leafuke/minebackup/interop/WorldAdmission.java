@@ -3,6 +3,7 @@ package com.leafuke.minebackup.interop;
 import static com.leafuke.minebackup.interop.InteropWire.*;
 
 import com.google.gson.JsonArray;
+import com.leafuke.minebackup.interop.InteropFiles.Location;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -38,8 +39,8 @@ public final class WorldAdmission {
         }
     }
 
-    public static Reservation enter(Path world, UUID allowed, UUID domain) throws IOException {
-        return enter(InteropFiles.root().resolve("guards"), world, allowed, domain);
+    public static Reservation enter(Path world, UUID allowed, UUID domain, Location location) throws IOException {
+        return enter(location.root().resolve("guards"), world, allowed, domain);
     }
 
     static Reservation enter(Path dir, Path world, UUID allowed, UUID domain) throws IOException {

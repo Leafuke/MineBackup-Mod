@@ -507,19 +507,24 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
     }
 
     InternalRestoreHandle restoreCurrent(RestoreRequest request, com.leafuke.minebackup.interop.InteropClient.Binding expected) {
+        return restoreCurrent(request, expected, UUID.randomUUID());
+    }
+
+    InternalRestoreHandle restoreCurrent(RestoreRequest request,
+            com.leafuke.minebackup.interop.InteropClient.Binding expected, UUID operationId) {
         Objects.requireNonNull(request, "request");
-        restoreCommand(UUID.randomUUID(), request).serialize();
+        restoreCommand(operationId, request).serialize();
         RestoreOperationHandle handle;
         int seconds;
         synchronized (this) {
             if (closed || !serverAvailable.getAsBoolean()) {
-                return rejectedRestore(
+                return rejectedRestore(operationId,
                         request,
                         OperationFailure.Code.NO_ACTIVE_SERVER,
                         "No active Minecraft server");
             }
             if (hasActiveOperation()) {
-                return rejectedRestore(
+                return rejectedRestore(operationId,
                         request,
                         OperationFailure.Code.BUSY,
                         "Another current-world operation is active");
@@ -528,16 +533,16 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             if (interop != null) {
                 var binding = interop.client().binding();
                 if (expected != null && expected != binding)
-                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+                    return rejectedRestore(operationId, request, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
                 if (binding != null && binding.id() == null) {
-                    return rejectedRestore(request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
+                    return rejectedRestore(operationId, request, OperationFailure.Code.BACKEND_REJECTED, "target_not_found");
                 }
                 if (binding == null || !signalConnected.getAsBoolean()) {
                     var failure = interop.unavailableBackup();
-                    return rejectedRestore(request, failure.code(), failure.message());
+                    return rejectedRestore(operationId, request, failure.code(), failure.message());
                 }
             } else if (!signalConnected.getAsBoolean()) {
-                return rejectedRestore(request, OperationFailure.Code.CONNECTION_CLOSED,
+                return rejectedRestore(operationId, request, OperationFailure.Code.CONNECTION_CLOSED,
                         "KnotLink signal channel is not connected");
             }
             seconds = request.executionPolicy() == RestoreExecutionPolicy.IMMEDIATE
@@ -547,7 +552,7 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                     ? OperationPhase.SUBMITTING
                     : OperationPhase.COUNTING_DOWN;
             restoreGeneration++;
-            handle = new RestoreOperationHandle(UUID.randomUUID(), request, initial);
+            handle = new RestoreOperationHandle(operationId, request, initial);
             handle.selectedBinding = expected;
             handle.bindControls(
                     () -> remaining(handle),
@@ -965,7 +970,8 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
                 return;
             }
             if (handle.selectedBinding != null && interop.client().binding() != handle.selectedBinding) {
-                failRestore(handle, OperationFailure.Code.BACKEND_REJECTED, "stale_binding");
+                finishRestore(handle, RestoreResult.Outcome.REJECTED,
+                        new OperationFailure(OperationFailure.Code.BACKEND_REJECTED, "stale_binding"));
                 return;
             }
             startSession(handle, true);
@@ -1258,8 +1264,13 @@ final class CurrentWorldOperationCoordinator implements AutoCloseable {
             RestoreRequest request,
             OperationFailure.Code code,
             String message) {
+        return rejectedRestore(UUID.randomUUID(), request, code, message);
+    }
+
+    RestoreOperationHandle rejectedRestore(UUID id, RestoreRequest request,
+            OperationFailure.Code code, String message) {
         RestoreOperationHandle handle = new RestoreOperationHandle(
-                UUID.randomUUID(),
+                id,
                 request,
                 OperationPhase.SUBMITTING);
         handle.bindControls(

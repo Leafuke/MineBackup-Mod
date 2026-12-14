@@ -1,6 +1,8 @@
 package com.leafuke.minebackup.runtime;
 
 import com.leafuke.minebackup.api.v2.BackupView;
+import com.leafuke.minebackup.api.v2.BackupId;
+import com.leafuke.minebackup.api.v2.PreparedRestore;
 import com.leafuke.minebackup.api.v2.BackupReference;
 import com.leafuke.minebackup.api.v2.CloudOperationHandle;
 import com.leafuke.minebackup.api.v2.BranchRef;
@@ -649,10 +651,10 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                 || !pending.opening
                 || b == null
                 || !pending.root.equals(root.toAbsolutePath().normalize())) return null;
-        return new ExitPermission(pending.operation, b.endpoint().domain(), pending.startBefore);
+        return new ExitPermission(pending.operation, b.endpoint().domain(), pending.startBefore, b.endpoint().location());
     }
 
-    public record ExitPermission(UUID operation, UUID domain, long startBefore) {}
+    public record ExitPermission(UUID operation, UUID domain, long startBefore, com.leafuke.minebackup.interop.InteropFiles.Location location) {}
 
     private void prepareV3Sidecar(
             MinecraftServer current,
@@ -820,13 +822,23 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
                                                     Optional.ofNullable(s.followUp()),
                                                     s.branchId() == null ? Optional.empty() : Optional.of(new com.leafuke.minebackup.api.v2.BranchTip(
                                                             new com.leafuke.minebackup.api.v2.BranchRef(domain, s.target(), s.branchId()), s.branchUpdateId())),
-                                                    s.handoffConfirmed(), cloudResult)),
+                                                    s.handoffConfirmed(), cloudResult,
+                                                    "restore".equals(s.kind()) && s.result() != null
+                                                            && "succeeded".equals(s.result().get("outcome").getAsString())
+                                                            ? Optional.of(BackupId.of(s.result().get("backupRef").getAsString()))
+                                                            : Optional.empty())),
                                     Optional.empty());
                         });
     }
 
     @Override
     public Optional<UUID> linkedDomainId(){return Optional.ofNullable(link.binding()).map(b->b.endpoint().domain());}
+
+    @Override
+    public Optional<String> linkedTargetRef() {
+        return Optional.ofNullable(link.binding()).filter(b -> b.id() != null)
+                .map(b -> b.choice().target());
+    }
 
     @Override
     public int apiVersion() {
@@ -905,19 +917,34 @@ public final class MineBackupRuntime implements MineBackupApi, AutoCloseable {
         return restoreSelected(request, null);
     }
 
+    @Override
+    public Optional<PreparedRestore> prepareRestore(BackupReference source, RestoreRequest request) {
+        var binding = link.binding();
+        if (binding == null || binding.id() == null || binding.world() != link.world()
+                || !source.domainId().equals(binding.endpoint().domain())
+                || !source.targetRef().equals(binding.choice().target())
+                || !request.backupId().filter(source.backupId()::equals).isPresent()) return Optional.empty();
+        UUID id = UUID.randomUUID();
+        return Optional.of(new PreparedRestore(id, () -> restoreSelected(request, binding, id)));
+    }
+
     public OperationHandle<RestoreResult> restoreSelected(RestoreRequest request, InteropClient.Binding expected) {
+        return restoreSelected(request, expected, UUID.randomUUID());
+    }
+
+    private OperationHandle<RestoreResult> restoreSelected(RestoreRequest request,
+            InteropClient.Binding expected, UUID id) {
         if (dedicatedServer && operationsAvailable) {
             DedicatedRestoreManager.Availability availability = dedicatedRestore.availability(
                     Config.get().dedicatedRestore(),
                     Path.of("").toAbsolutePath());
             if (!availability.available()) {
-                return operations.rejectRestoreRequest(
-                        request,
+                return operations.rejectedRestore(id, request,
                         OperationFailure.Code.RESTART_UNAVAILABLE,
                         availability.reason());
             }
         }
-        var handle = operations.restoreCurrent(request, expected);
+        var handle = operations.restoreCurrent(request, expected, id);
         rememberLocal(handle);
         return handle;
     }

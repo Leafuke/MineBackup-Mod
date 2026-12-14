@@ -5,6 +5,7 @@ import static com.leafuke.minebackup.interop.InteropWire.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.leafuke.minebackup.interop.InteropFiles.Endpoint;
+import com.leafuke.minebackup.interop.InteropFiles.Location;
 import com.leafuke.minebackup.knotlink.sdk.SignalSubscriber;
 
 import java.io.IOException;
@@ -109,7 +110,8 @@ public final class InteropClient implements AutoCloseable {
         JsonObject call(UUID instance, String type, JsonObject body, int timeout) throws Exception;
     }
 
-    private final Path endpoints, state;
+    private final Path endpoints, legacyEndpoints, state;
+    private final Location preferredLocation;
     private final Transport transport;
     private final Subscribe subscribe;
     private boolean legacyDiagnostics;
@@ -161,7 +163,7 @@ public final class InteropClient implements AutoCloseable {
 
     public InteropClient(Path state, Listener listener) {
         this(
-                InteropFiles.root().resolve("endpoints"),
+                null, null,
                 state,
                 InteropWire::call,
                 InteropClient::subscribe,
@@ -175,12 +177,39 @@ public final class InteropClient implements AutoCloseable {
             Transport transport,
             Subscribe subscribe,
             Listener listener) {
+        this(endpoints, null, state, transport, subscribe, listener);
+    }
+
+    InteropClient(Path endpoints, Path legacyEndpoints, Path state, Transport transport,
+                  Subscribe subscribe, Listener listener) {
         this.endpoints = endpoints;
+        this.legacyEndpoints = legacyEndpoints;
+        preferredLocation = legacyEndpoints != null || endpoints == null && InteropFiles.windows()
+                ? Location.PROFILE : Location.LEGACY;
         this.state = state;
         this.transport = transport;
         this.subscribe = subscribe;
         this.listener = listener;
         timer.scheduleWithFixedDelay(this::tick, 1, 1, TimeUnit.SECONDS);
+    }
+
+    private Path endpointDirectory(Location location) throws IOException {
+        if (location == Location.PROFILE && preferredLocation != Location.PROFILE)
+            throw new IOException("invalid_interop_storage");
+        if (endpoints == null) return location.root().resolve("endpoints");
+        return location == preferredLocation ? endpoints : legacyEndpoints;
+    }
+
+    private List<Location> locations() {
+        return preferredLocation == Location.PROFILE
+                ? List.of(Location.PROFILE, Location.LEGACY) : List.of(Location.LEGACY);
+    }
+
+    private Location boundLocation(World origin) {
+        Binding current = binding;
+        if (current == null) current = releasing;
+        return current != null && current.world() == origin && (current.id() != null || watching(origin))
+                ? current.endpoint().location() : null;
     }
 
     private static Subscription subscribe(
@@ -395,11 +424,15 @@ public final class InteropClient implements AutoCloseable {
         return discovery;
     }
 
-    private record Inventory(List<Choice> choices, String problem, String detail, boolean incomplete, boolean hasOfflineRecords) {}
+    private record Inventory(List<Choice> choices, String problem, String detail, boolean incomplete, boolean hasOfflineRecords) {
+        boolean absent() {
+            return !incomplete && (problem.equals("offline") || problem.equals("backend_offline"));
+        }
+    }
 
-    private Inventory scan(World origin) throws Exception {
+    private Inventory scan(World origin, Location location) throws Exception {
         var candidates = new ArrayList<Choice>();
-        var inventory = InteropFiles.scan(endpoints);
+        var inventory = InteropFiles.scan(endpointDirectory(location), location);
         var routes = inventory.endpoints();
         String problem = "offline", detail = "";
         boolean unverified = inventory.incomplete();
@@ -479,12 +512,17 @@ public final class InteropClient implements AutoCloseable {
                 }
             }
         }
-        if (routes.isEmpty() && !unverified && legacyDiagnostics) problem = diagnoseLegacy();
+        if (routes.isEmpty() && !unverified && legacyDiagnostics && location == Location.LEGACY) problem = diagnoseLegacy();
         return new Inventory(List.copyOf(candidates), problem, detail, unverified, hasOfflineRecords);
     }
 
     private Status discover(World origin, Selection action, String key, String scope, Callable<Boolean> authorized) throws Exception {
-        Inventory inventory = scan(origin);
+        HandoffProof restartProof = origin != null && origin.environment().equals("dedicated")
+                ? HandoffProof.pending(state.resolveSibling("restart").resolve("v3"), origin.path()).orElse(null) : null;
+        Location pinned = restartProof == null ? boundLocation(origin) : restartProof.location();
+        Inventory inventory = scan(origin, pinned == null ? preferredLocation : pinned);
+        if (pinned == null && preferredLocation == Location.PROFILE && inventory.absent())
+            inventory = scan(origin, Location.LEGACY);
         List<Choice> candidates = inventory.choices();
         String problem = inventory.problem(), detail = inventory.detail();
         boolean unverified = inventory.incomplete();
@@ -515,8 +553,6 @@ public final class InteropClient implements AutoCloseable {
         String wanted = explicit ? key : session == null ? null : session.key();
         if (wanted == null && saved.fixed()) wanted = saved.pinned();
         var exact = candidates.stream().filter(c -> !c.target().isEmpty()).toList();
-        HandoffProof restartProof = origin.environment().equals("dedicated")
-                ? HandoffProof.pending(state.resolveSibling("restart").resolve("v3"), origin.path()).orElse(null) : null;
         if (restartProof != null) {
             handoffPending = true;
             if (action != Selection.REFRESH) return new Status("busy", "", List.copyOf(candidates));
@@ -865,24 +901,35 @@ public final class InteropClient implements AutoCloseable {
     }
 
     public void rememberExit(Path root, Binding target, UUID operation) throws IOException {
-        InteropFiles.writeObject(
-                openingFence(root),
-                object("operationId", operation, "domainId", target.endpoint().domain()));
+        var record = object("operationId", operation, "domainId", target.endpoint().domain());
+        target.endpoint().location().write(record);
+        InteropFiles.writeObject(openingFence(root), record);
     }
 
     /** Called on the client's I/O executor before acquiring a fresh physical open reservation. */
-    public UUID checkManualOpen(Path root) throws Exception {
+    public record OpenFence(UUID operation, Location location) {}
+
+    public OpenFence checkManualOpen(Path root) throws Exception {
         Path file = openingFence(root);
-        if (!Files.exists(file)) return null;
+        if (Files.notExists(file)) return new OpenFence(null, manualOpenLocation());
         var record = InteropFiles.readObject(file);
         UUID id = uuid(record, "operationId");
-        var current = observe(uuid(record, "domainId"), id).get(10, TimeUnit.SECONDS);
+        Location location = Location.read(record);
+        var current = observe(uuid(record, "domainId"), id, List.of(location)).get(10, TimeUnit.SECONDS);
         if (!"finished".equals(current.state())
                 || current.recoveryPending()
                 || !"eligible".equals(current.reopen())
                 || !InteropSnapshot.changesWorld(current.kind())
                 || "unknown".equals(current.disk())) throw new Rejection("world_in_use");
-        return id;
+        return new OpenFence(id, location);
+    }
+
+    private Location manualOpenLocation() throws Exception {
+        if (preferredLocation == Location.PROFILE
+                && !InteropFiles.endpoints(endpointDirectory(Location.LEGACY), Location.LEGACY).isEmpty()
+                && scan(null, Location.PROFILE).absent())
+            return Location.LEGACY;
+        return preferredLocation;
     }
 
     public void opened(Path root, UUID id) throws IOException {
@@ -894,13 +941,30 @@ public final class InteropClient implements AutoCloseable {
     }
 
     public CompletableFuture<InteropSnapshot> observe(UUID domain, UUID operation) {
+        return observe(domain, operation, null);
+    }
+
+    private CompletableFuture<InteropSnapshot> observe(UUID domain, UUID operation, List<Location> lookup) {
         return async(
                 queries,
                 () -> {
-                    var endpointsForDomain =
-                            InteropFiles.endpoints(endpoints).stream()
-                                    .filter(e -> e.domain().equals(domain))
-                                    .toList();
+                    List<Location> search = lookup;
+                    if (search == null) {
+                        var tracked = watches.get(operation);
+                        var record = pointer(operation);
+                        if (tracked != null && tracked.endpoint.domain().equals(domain)) search = List.of(tracked.endpoint.location());
+                        else if (Files.notExists(record)) search = locations();
+                        else {
+                            var pending = InteropFiles.readObject(record);
+                            search = uuid(pending, "domainId").equals(domain)
+                                    ? List.of(Location.read(pending)) : locations();
+                        }
+                    }
+                    var endpointsForDomain = new ArrayList<Endpoint>();
+                    for (Location location : search) {
+                        for (Endpoint endpoint : InteropFiles.endpoints(endpointDirectory(location), location))
+                            if (endpoint.domain().equals(domain)) endpointsForDomain.add(endpoint);
+                    }
                     if (endpointsForDomain.size() != 1)
                         throw new Rejection(
                                 endpointsForDomain.isEmpty()
@@ -1162,6 +1226,7 @@ public final class InteropClient implements AutoCloseable {
                         w.kind,
                         "targetRef",
                         w.target);
+        w.endpoint.location().write(record);
         if ("checkout".equals(w.kind)) {
             record.addProperty("branchId", w.branchId.toString());
             record.addProperty("updateId", w.branchUpdateId.toString());
@@ -1181,7 +1246,7 @@ public final class InteropClient implements AutoCloseable {
     private void recover() throws Exception {
         Path dir = state.resolve("pending");
         if (!Files.isDirectory(dir)) return;
-        var endpointsByDomain = InteropFiles.endpoints(endpoints);
+        var byLocation = new EnumMap<Location, List<Endpoint>>(Location.class);
         try (var files = Files.newDirectoryStream(dir, "*.json")) {
             for (Path path : files) {
                 var r = InteropFiles.readObject(path);
@@ -1206,8 +1271,11 @@ public final class InteropClient implements AutoCloseable {
                                     .isPresent()) continue;
                 }
                 String product = string(r, "product");
+                var location = Location.read(r);
+                if (!byLocation.containsKey(location))
+                    byLocation.put(location, InteropFiles.endpoints(endpointDirectory(location), location));
                 var matches =
-                        endpointsByDomain.stream()
+                        byLocation.get(location).stream()
                                 .filter(
                                         e ->
                                                 e.domain().equals(domain)
@@ -1241,12 +1309,12 @@ public final class InteropClient implements AutoCloseable {
 
     private void tick() {
         if (closed) return;
-        if (world != null && !handoff) {
+        World current = world;
+        if (current != null && !handoff) {
             try {
-                long stamp =
-                        Files.exists(endpoints)
-                                ? Files.getLastModifiedTime(endpoints).toMillis()
-                                : 0;
+                Location location = boundLocation(current);
+                Path directory = endpointDirectory(location == null ? preferredLocation : location);
+                long stamp = Files.exists(directory) ? Files.getLastModifiedTime(directory).toMillis() : 0;
                 if (lastDirectoryStamp != stamp) {
                     lastDirectoryStamp = stamp;
                     retryAt = 0;

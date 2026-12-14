@@ -13,7 +13,42 @@ import java.util.*;
 public final class InteropFiles {
     private InteropFiles() {}
 
-    public record Endpoint(String product, UUID domain, UUID instance, String label) {
+    public enum Location {
+        LEGACY, PROFILE;
+
+        public void write(JsonObject record) {
+            if (this == PROFILE) record.addProperty("storage", "profile");
+        }
+
+        public static Location read(JsonObject record) throws IOException {
+            if (!record.has("storage")) return LEGACY;
+            return switch (InteropWire.string(record, "storage")) {
+                case "legacy" -> LEGACY;
+                case "profile" -> PROFILE;
+                default -> throw new IOException("invalid_interop_storage");
+            };
+        }
+
+        public Path root() throws IOException {
+            if (!windows()) return unixRoot();
+            String variable = this == PROFILE ? "USERPROFILE" : "LOCALAPPDATA";
+            String folder = System.getenv(variable);
+            if (folder == null || folder.isBlank()) throw new IOException(variable + " is unavailable");
+            Path base = Path.of(folder);
+            if (!base.isAbsolute()) throw new IOException(variable + " must be an absolute path");
+            return base.resolve("FolderRewind/interop-v3");
+        }
+    }
+
+    public static boolean windows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+    }
+
+    public record Endpoint(String product, UUID domain, UUID instance, String label, Location location) {
+        public Endpoint(String product, UUID domain, UUID instance, String label) {
+            this(product, domain, instance, label, Location.LEGACY);
+        }
+
         public boolean sameProcess(Endpoint other) {
             return other != null && product.equals(other.product) && domain.equals(other.domain)
                     && instance.equals(other.instance);
@@ -27,7 +62,7 @@ public final class InteropFiles {
             return label + " (" + domain.toString().substring(0, 8) + ")";
         }
 
-        static Endpoint read(Path f) throws IOException {
+        static Endpoint read(Path f, Location location) throws IOException {
             JsonObject j = readObject(f);
             InteropWire.integer(j, "format", 1, 1);
             InteropWire.integer(j, "protocolMajor", 3, 3);
@@ -41,21 +76,13 @@ public final class InteropFiles {
                     product,
                     InteropWire.uuid(j, "domainId"),
                     instance,
-                    InteropWire.string(j, "label"));
+                    InteropWire.string(j, "label"), location);
         }
     }
 
-    public static Path root() {
+    private static Path unixRoot() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         Path home = Path.of(System.getProperty("user.home"));
-        if (os.startsWith("windows")) {
-            String local = System.getenv("LOCALAPPDATA");
-            Path base =
-                    local == null || local.isBlank()
-                            ? home.resolve("AppData/Local")
-                            : Path.of(local);
-            return base.resolve("FolderRewind/interop-v3");
-        }
         if (!os.contains("mac")) home = unixHome(home);
         return os.contains("mac")
                 ? home.resolve("Library/Application Support/FolderRewind/interop-v3")
@@ -83,8 +110,7 @@ public final class InteropFiles {
 
     record Inventory(List<Endpoint> endpoints, boolean incomplete) {}
 
-    static Inventory scan(Path directory) throws IOException {
-        if (!Files.exists(directory)) return new Inventory(List.of(), false);
+    static Inventory scan(Path directory, Location location) throws IOException {
         var records = new ArrayList<Endpoint>();
         boolean incomplete = false;
         int total = 0;
@@ -95,17 +121,24 @@ public final class InteropFiles {
                     break;
                 }
                 try {
-                    records.add(Endpoint.read(path));
+                    records.add(Endpoint.read(path, location));
                 } catch (IOException | RuntimeException invalid) {
                     incomplete = true;
                 }
             }
+        } catch (NoSuchFileException missing) {
+            if (Files.notExists(directory)) return new Inventory(List.of(), false);
+            throw missing;
         }
         return new Inventory(List.copyOf(records), incomplete);
     }
 
-    public static List<Endpoint> endpoints(Path directory) throws IOException {
-        return scan(directory).endpoints();
+    public static List<Endpoint> endpoints(Location location) throws IOException {
+        return endpoints(location.root().resolve("endpoints"), location);
+    }
+
+    static List<Endpoint> endpoints(Path directory, Location location) throws IOException {
+        return scan(directory, location).endpoints();
     }
 
     public static JsonObject readObject(Path file) throws IOException {

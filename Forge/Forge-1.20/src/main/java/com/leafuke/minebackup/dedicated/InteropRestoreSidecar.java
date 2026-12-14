@@ -42,6 +42,7 @@ public final class InteropRestoreSidecar {
                 release = uuid(h, "stepId"),
                 handoff = uuid(h, "handoffId");
         Path world = Path.of(string(h, "world"));
+        var location = InteropFiles.Location.read(h);
         long parent = integer(h, "pid", 1, Long.MAX_VALUE);
         long deadline =
                 System.nanoTime()
@@ -123,7 +124,7 @@ public final class InteropRestoreSidecar {
                             sent
                                     + TimeUnit.MILLISECONDS.toNanos(
                                             integer(grant, "remainingMs", 1, Integer.MAX_VALUE));
-                    try (var guard = WorldAdmission.enter(world, op, domain)) {
+                    try (var guard = WorldAdmission.enter(world, op, domain, location)) {
                         if (System.nanoTime() >= expiry || !WorldReleaseProbe.isReleased(world))
                             throw new IllegalStateException("world_in_use");
                         // Exclusive sidecar.lock spans this check, durable transition and process
@@ -172,7 +173,7 @@ public final class InteropRestoreSidecar {
                 }
             } catch (InteropWire.Rejection refused) {
                 if (refused.code().equals("backend_offline")) {
-                    var next = successor(h, instance);
+                    var next = successor(h, instance, location);
                     if (next != null) {
                         instance = next;
                         // Never ACK the former instance's release into a new process. Recover by
@@ -190,10 +191,10 @@ public final class InteropRestoreSidecar {
         result(dir, h, "unconfirmed");
     }
 
-    private static UUID successor(JsonObject h, UUID original) throws Exception {
+    private static UUID successor(JsonObject h, UUID original, InteropFiles.Location location) throws Exception {
         UUID domain = uuid(h, "domainId");
         var candidates =
-                InteropFiles.endpoints(InteropFiles.root().resolve("endpoints")).stream()
+                InteropFiles.endpoints(location).stream()
                         .filter(
                                 e ->
                                         e.domain().equals(domain)

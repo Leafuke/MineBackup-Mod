@@ -52,24 +52,15 @@ class InteropClientTest {
     }
 
     private InteropClient client(String product, InteropClient.Transport transport) throws Exception {
-        Path endpoints = Files.createDirectory(temp.resolve("endpoints"));
-        InteropFiles.writeObject(
-                endpoints.resolve(instance + ".json"),
-                object(
-                        "format",
-                        1,
-                        "protocolMajor",
-                        3,
-                        "product",
-                        product,
-                        "instanceId",
-                        instance,
-                        "domainId",
-                        domain,
-                        "label",
-                        "test"));
+        return client(product, transport, null);
+    }
+
+    private InteropClient client(String product, InteropClient.Transport transport, Path preferred) throws Exception {
+        Path endpoints = temp.resolve("endpoints");
+        writeEndpoint(endpoints, product, instance, domain);
         return new InteropClient(
-                endpoints,
+                preferred == null ? endpoints : preferred,
+                preferred == null ? null : endpoints,
                 temp.resolve("state"),
                 transport,
                 (e, w, s, disconnect) -> {
@@ -98,6 +89,70 @@ class InteropClientTest {
                         return CompletableFuture.completedFuture(effect.apply(s));
                     }
                 });
+    }
+
+    private void writeEndpoint(Path directory, String product, UUID route, UUID owner) throws Exception {
+        InteropFiles.writeObject(directory.resolve(route + ".json"), object(
+                "format", 1, "protocolMajor", 3, "product", product,
+                "instanceId", route, "domainId", owner, "label", "test"));
+    }
+
+    @Test
+    void provenOfflineProfileFallsBackAndExistingBindingKeepsItsStorage() throws Exception {
+        Path profile = temp.resolve("profile");
+        UUID newRoute = UUID.randomUUID(), newDomain = UUID.randomUUID();
+        var profileOnline = new AtomicBoolean();
+        var profileCalls = new AtomicInteger();
+        writeEndpoint(profile, "folderrewind", newRoute, newDomain);
+        try (var client = client("minebackup", (route, type, body, timeout) -> {
+            if (route.equals(instance)) return business(route, type, body, timeout);
+            assertEquals(newRoute, route);
+            profileCalls.incrementAndGet();
+            assertEquals("hello", type);
+            assertFalse(profileOnline.get(), "session refreshed a different storage");
+            throw new Rejection("backend_offline");
+        }, profile)) {
+            client.enter(temp, false);
+            assertEquals("connected", client.refresh().get(4, TimeUnit.SECONDS).code());
+            assertEquals(InteropFiles.Location.LEGACY, client.binding().endpoint().location());
+            assertTrue(profileCalls.get() > 0);
+            profileOnline.set(true);
+            assertEquals("connected", client.refresh().get(4, TimeUnit.SECONDS).code());
+            assertEquals(instance, client.binding().endpoint().instance());
+        }
+    }
+
+    @Test
+    void uncertainProfileDoesNotTryLegacy() throws Exception {
+        Path profile = temp.resolve("profile");
+        UUID newRoute = UUID.randomUUID();
+        writeEndpoint(profile, "folderrewind", newRoute, UUID.randomUUID());
+        try (var client = client("minebackup", (route, type, body, timeout) -> {
+            assertEquals(newRoute, route);
+            assertEquals("hello", type);
+            throw new TimeoutException();
+        }, profile)) {
+            client.enter(temp, false);
+            assertEquals("response_timeout", client.refresh().get(4, TimeUnit.SECONDS).code());
+            assertNull(client.binding());
+        }
+    }
+
+    @Test
+    void oldReceiptUsesLegacyEvenWhenProfileHasTheSameDomain() throws Exception {
+        Path profile = temp.resolve("profile");
+        UUID newRoute = UUID.randomUUID(), operation = UUID.randomUUID();
+        writeEndpoint(profile, "folderrewind", newRoute, domain);
+        InteropFiles.writeObject(temp.resolve("state/pending").resolve(operation + ".json"),
+                object("operationId", operation, "domainId", domain, "product", "minebackup"));
+        try (var client = client("minebackup", (route, type, body, timeout) -> {
+            assertEquals(instance, route);
+            if (!type.equals("get")) return business(route, type, body, timeout);
+            return object("operationId", operation, "kind", "backup", "targetRef", "target",
+                    "rev", 1, "state", "running", "phase", "saving");
+        }, profile)) {
+            assertEquals(operation, client.observe(domain, operation).get(4, TimeUnit.SECONDS).operation());
+        }
     }
 
     private JsonObject business(UUID inst, String type, JsonObject body, int timeout)

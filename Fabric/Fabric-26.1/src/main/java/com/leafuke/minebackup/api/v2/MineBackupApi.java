@@ -18,6 +18,9 @@ public interface MineBackupApi {
     /** Capture this id with a submitted handle to recheck its original backend even after switching worlds. */
     default java.util.Optional<java.util.UUID> linkedDomainId(){return java.util.Optional.empty();}
 
+    /** Current verified source, for checking a previously captured reference after re-entry. */
+    default Optional<String> linkedTargetRef() { return Optional.empty(); }
+
     /**
      * Allows callers to recheck a previously issued handle after an uncertain local observation.
      */
@@ -51,6 +54,11 @@ public interface MineBackupApi {
     }
 
     OperationHandle<RestoreResult> restoreCurrent(RestoreRequest request);
+
+    /** Empty when unsupported, the backup differs, or the selected source is no longer bound. */
+    default Optional<PreparedRestore> prepareRestore(BackupReference source, RestoreRequest request) {
+        return Optional.empty();
+    }
 
     CompletionStage<BackupCatalogResult> listCurrentBackups(BackupCatalogRequest request);
 

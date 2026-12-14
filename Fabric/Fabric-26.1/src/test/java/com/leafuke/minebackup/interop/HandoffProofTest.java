@@ -38,6 +38,10 @@ class HandoffProofTest {
         assertTrue(HandoffProof.find(restarts, world, choice).isEmpty());
         InteropFiles.writeObject(folder.resolve("launch.json"), object("handoffId", id));
         var proof = HandoffProof.find(restarts, world, choice).orElseThrow();
+        assertEquals(InteropFiles.Location.LEGACY, proof.location());
+        var migrated = new InteropFiles.Endpoint("folderrewind", endpoint.domain(), endpoint.instance(),
+                "new", InteropFiles.Location.PROFILE);
+        assertFalse(proof.matches(new InteropClient.Choice(migrated, "target", "world", "World", Set.of())));
         proof.confirm(object("handoffId", UUID.randomUUID()));
         assertTrue(HandoffProof.find(restarts, world, choice).isPresent());
         proof.confirm(object("handoffId", id));

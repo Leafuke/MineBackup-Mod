@@ -113,7 +113,7 @@ public final class DedicatedRestoreManager {
                         binding.endpoint().instance(),
                         "domainId",
                         binding.endpoint().domain(),
-                        "product",binding.endpoint().product(),
+                        "product", binding.endpoint().product(),
                         "sessionId",
                         binding.world().session(),
                         "stepId",
@@ -132,6 +132,7 @@ public final class DedicatedRestoreManager {
                         config.operationTimeoutSeconds(),
                         "releaseTimeout",
                         config.worldReleaseTimeoutSeconds());
+        binding.endpoint().location().write(record);
         if (snapshot.kind().equals("checkout")) {
             record.addProperty("branchId", snapshot.branchId().toString());
             record.addProperty("updateId", snapshot.branchUpdateId().toString());

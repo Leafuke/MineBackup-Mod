@@ -21,7 +21,14 @@ public record LinkedOperationStatus(
             Optional<String> followUp,
             Optional<BranchTip> branchTip,
             boolean handoffConfirmed,
-            Optional<CloudOperationResult> cloudResult) {
+            Optional<CloudOperationResult> cloudResult,
+            Optional<BackupId> restoredBackup) {
+        public Snapshot(String kind, String targetRef, long revision, String state, Optional<String> outcome,
+                        Optional<String> disk, boolean recoveryPending, Optional<String> reopen, Optional<String> followUp,
+                        Optional<BranchTip> branchTip, boolean handoffConfirmed, Optional<CloudOperationResult> cloudResult) {
+            this(kind, targetRef, revision, state, outcome, disk, recoveryPending, reopen, followUp,
+                    branchTip, handoffConfirmed, cloudResult, Optional.empty());
+        }
         public Snapshot(String kind, String targetRef, long revision, String state, Optional<String> outcome,
                         Optional<String> disk, boolean recoveryPending, Optional<String> reopen, Optional<String> followUp,
                         Optional<BranchTip> branchTip, boolean handoffConfirmed) {

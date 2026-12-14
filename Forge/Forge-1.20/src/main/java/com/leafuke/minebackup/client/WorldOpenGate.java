@@ -75,20 +75,12 @@ public final class WorldOpenGate {
         CompletableFuture.supplyAsync(
                         () -> {
                             try {
-                                UUID fence =
-                                        permit == null
-                                                ? MineBackup.knotLink()
-                                                        .client()
-                                                        .checkManualOpen(root)
-                                                : permit.operation();
-                                return new Opening(
-                                        root,
-                                        fence,
-                                        WorldAdmission.enter(
-                                                root,
-                                                permit == null ? null : permit.operation(),
-                                                permit == null ? null : permit.domain()),
-                                        legacy);
+                                if (permit != null)
+                                    return new Opening(root, permit.operation(),
+                                            WorldAdmission.enter(root, permit.operation(), permit.domain(), permit.location()), legacy);
+                                var fence = MineBackup.knotLink().client().checkManualOpen(root);
+                                return new Opening(root, fence.operation(),
+                                        WorldAdmission.enter(root, null, null, fence.location()), legacy);
                             } catch (Exception e) {
                                 throw new CompletionException(e);
                             }
