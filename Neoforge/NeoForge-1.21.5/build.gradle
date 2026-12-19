@@ -1,0 +1,8 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.116'
+}
+apply from: '../../gradle/neoforge-1.21.gradle'
+
+ext.minebackupLayers = ['neoforge-async', 'neoforge-1.21', 'neoforge', 'legacy-mojang', 'fml', 'legacy', 'mojang-gui', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'

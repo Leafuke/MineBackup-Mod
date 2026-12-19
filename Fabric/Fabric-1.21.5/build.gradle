@@ -1,0 +1,8 @@
+plugins {
+    id 'fabric-loom' version "${loom_version}"
+    id 'maven-publish'
+}
+apply from: '../../gradle/fabric-yarn.gradle'
+
+ext.minebackupLayers = ['fabric-yarn-async', 'fabric-yarn', 'legacy', 'fabric']
+apply from: '../../gradle/shared-sources.gradle'

@@ -1,0 +1,21 @@
+version = mod_version
+group = mod_group_id
+base { archivesName = mod_id }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+neoForge {
+    version = project.neo_version
+    mods {
+        minebackup { sourceSet(sourceSets.main) }
+    }
+}
+def generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    def vars = ['mod_id', 'mod_name', 'mod_version', 'mod_authors', 'mod_description',
+                'mod_license', 'loader_version_range', 'neo_version', 'minecraft_version_range']
+                .collectEntries { [(it): project.property(it)] }
+    inputs.properties vars
+    expand vars
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+sourceSets.main.resources.srcDir generateModMetadata
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
