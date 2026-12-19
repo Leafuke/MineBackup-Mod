@@ -115,6 +115,7 @@ jobs:
             minecraft: '26.4'
             java: '25'
             project_dir: Fabric/Fabric-26.4
+            minecraft_range: '26.4.x'
             runtimes: '26.4'
           - id: neoforge-1.21
             loader: neoforge

@@ -192,6 +192,9 @@ def metadata(jar, row):
         require(deps["fabricloader"] == ">=" + prop["loader_version"]
                 and deps["java"] == ">=" + row["java"] and deps["fabric-api"], "Wrong Fabric dependencies")
         allowed = [lo] if lo == hi else [f">={lo} <{after}", f">={lo} <={hi}"]
+        if "minecraft_range" in row:
+            require(row["minecraft_range"] == f"{lo}.x" and lo.count(".") == 1, "Invalid Fabric patch range")
+            allowed = [row["minecraft_range"]]
         actual = deps["minecraft"]
     else:
         doc = tomllib.loads(jar.read("META-INF/" + ("neoforge." if loader == "neoforge" else "") + "mods.toml").decode())
@@ -214,7 +217,7 @@ def metadata(jar, row):
     require(mixins == expected_mixins and mixins <= jar.NameToInfo.keys(), "Missing Mixin registration")
     require(doc["license"] == "MIT", "Wrong mod license")
     require(version == prop["mod_version"], f"Wrong mod version {version}")
-    require(actual in allowed, f"Expected {versions}, got {actual}")
+    require(actual in allowed, f"Expected {allowed}, got {actual}")
     languages = []
     for locale in ("en_us", "zh_cn"):
         lang = f"assets/minebackup/lang/{locale}.json"

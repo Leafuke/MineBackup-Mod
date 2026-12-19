@@ -38,7 +38,7 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 | Fabric | 26.1–26.1.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.3 | Mojang, unobfuscated | 25 |
-| Fabric | 26.4 | Mojang, unobfuscated | 25 |
+| Fabric | 26.4.x | Mojang, unobfuscated | 25 |
 | NeoForge | 1.21–1.21.1 | Parchment | 21 |
 | NeoForge | 1.21.2–1.21.4 | Mojang | 21 |
 | NeoForge | 1.21.5–1.21.8 | Mojang | 21 |

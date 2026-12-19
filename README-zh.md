@@ -38,7 +38,7 @@ MineBackup-Mod 让你在 Minecraft 聊天框里备份当前世界、查找还原
 | Fabric | 26.1–26.1.2 | Mojang，无混淆 | 25 |
 | Fabric | 26.2 | Mojang，无混淆 | 25 |
 | Fabric | 26.3 | Mojang，无混淆 | 25 |
-| Fabric | 26.4 | Mojang，无混淆 | 25 |
+| Fabric | 26.4.x | Mojang，无混淆 | 25 |
 | NeoForge | 1.21–1.21.1 | Parchment | 21 |
 | NeoForge | 1.21.2–1.21.4 | Mojang | 21 |
 | NeoForge | 1.21.5–1.21.8 | Mojang | 21 |
