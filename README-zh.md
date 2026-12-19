@@ -19,6 +19,8 @@ MineBackup-Mod 让你在 Minecraft 聊天框里备份当前世界、查找还原
 3. 按下表选好 Minecraft 版本和加载器，下载对应的模组 JAR。单机或 LAN 房主把它放进游戏实例的 `mods` 目录，专用服使用服务端的 `mods` 目录。Fabric 同时安装对应游戏版本的 **Fabric API**。[下载 MineBackup-Mod](https://github.com/Leafuke/MineBackup-Mod/releases)
 4. 保持备份软件运行。打开世界，输入 `/mb status` 查看项目，再输入 `/mb backup 准备打末影龙`。未固定项目时会自动使用唯一匹配的在线项目；多个项目匹配时，按聊天提示选择。看到备份成功后，输入 `/mb list backups`，就能按日期和备注找到这次备份。
 
+**Windows 版本搭配。** FolderRewind 1.11.4 改用新的共享目录，需搭配适用于下表对应目标的 MineBackup-Mod 4.0.2。找不到新目录中的 FolderRewind 时，模组仍可联动一代 MineBackup。请在升级前完成未决还原，过渡期每个世界使用一套备份软件。
+
 **使用第一代 MineBackup（1.17.0+）的玩家**可以从首次设置向导选择存档和备份位置，并按提示安装 KnotLink 服务。完成向导后，从第 3 步安装游戏模组。Spigot 或 Paper 服主请使用 MineBackupPlugin。[下载 MineBackup](https://github.com/Leafuke/MineBackup/releases) · [Spigot/Paper 安装指南](https://folderrewind.top/docs/guides/minecraft/minebackup-plugin)
 
 <a href="https://apps.microsoft.com/detail/9nwsdgxdqws4?referrer=appbadge&mode=direct">

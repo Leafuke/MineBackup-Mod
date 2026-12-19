@@ -1,7 +1,7 @@
 # MineBackup API v2
 
-API v2 is shipped in `com.leafuke.minebackup.api.v2` on all eight maintained
-MineBackup-Mod 4.0.0 builds. Its public types are independent of Minecraft,
+API v2 is shipped in `com.leafuke.minebackup.api.v2` on all nine maintained
+MineBackup-Mod builds. Its public types are independent of Minecraft,
 loaders, KnotLink, and chat components. Completion callbacks may run on a
 worker thread. Dispatch game and UI work to the appropriate game thread.
 
@@ -119,6 +119,30 @@ if (automation.mode() == CurrentWorldAutomationMode.REMIND) {
 means MineBackup safely handed ownership to the sidecar; it does not mean the
 world has been restored or the new server is online.
 
+## Restoring a previously selected backup
+
+The nine synchronized 4.0.2 targets expose `prepareRestore` for integrations
+that must bind a restore to an exact `BackupReference`. Recheck the selected
+branch, revision, local availability and readiness before preparing. The
+reference's domain, target and backup ID must match the current world binding
+and the request; an empty result means preparation is unavailable or stale.
+
+Preparation allocates an operation ID without writing or taking the world
+operation lock. Persist that ID and the original reference outside the world,
+then call `submit()` once. Closing an unused preparation abandons it; closing
+after submission does not cancel the operation. Submission can still be
+rejected, and the original binding is checked again before a countdown is
+submitted. Use the existing cancellation API for a pending countdown.
+
+After an uncertain outcome or dedicated handoff, use `observeOperation` with
+the original domain and ID. Check the operation identity, kind, terminal
+outcome, `Snapshot.restoredBackup()`, disk and recovery state, and the handoff
+confirmation when applicable. `linkedDomainId()` and `linkedTargetRef()` help
+verify the current source after re-entry. A restart script starting does not
+prove the restore succeeded, and an observation timeout must not trigger another
+write. API v2 remains version 2; probe for the actual methods and types before
+loading an adapter, since older JARs do not provide this extension.
+
 ## Planned integration patterns
 
 DeathRewind can own concise feedback while scheduling ordinary API calls:
@@ -152,7 +176,7 @@ for display and tolerate absent time, size, and comment metadata.
 
 ## Backend capabilities, diagnostics, and countdown cancellation
 
-All eight maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. These additions first appeared in 3.4.0. `API_VERSION` stays 2 and the existing public record constructors remain available. The default methods return `UNSUPPORTED` for implementations without those features.
+All nine maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. These additions first appeared in 3.4.0. `API_VERSION` stays 2 and the existing public record constructors remain available. The default methods return `UNSUPPORTED` for implementations without those features.
 
 In 4.0.0 `backendCapabilities` projects the selected v3 target's advertised capabilities into the existing API result. A request created with `refreshed()` refreshes discovery first. `backendStatus` reads the v3 status catalog, with separate observations for query and signal. Fields can be absent. Capability and transport results are advisory; still handle rejection when submitting the operation. Older protocol routes are probed for read-only diagnostics.
 
@@ -163,7 +187,7 @@ Localize the structured `OperationFailure.code()` in user interfaces and retain 
 
 ## Protected backups
 
-The eight maintained targets expose these additive API v2 methods:
+The nine maintained targets expose these additive API v2 methods:
 
 ```java
 api.setBackupProtection(BackupProtectionRequest.set("addon:pin", backupId, true));

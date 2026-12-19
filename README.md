@@ -19,6 +19,8 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 3. Choose the mod JAR for your Minecraft version and loader from the table below. Put it in the `mods` directory of the instance hosting the world. For singleplayer or LAN, use the host's game instance. On a dedicated server, use the server instance. Fabric also requires **Fabric API** for that Minecraft version. [Download MineBackup-Mod](https://github.com/Leafuke/MineBackup-Mod/releases)
 4. Leave your backup application running. Enter the world and run `/mb status` to check the project, then `/mb backup Before the Ender Dragon fight`. With no pin, the mod uses the only matching online project, or asks you to choose if several match. After the success message, use `/mb list backups` to find the entry by date and comment.
 
+**Windows compatibility.** FolderRewind 1.11.4 uses a new shared folder and pairs with MineBackup-Mod 4.0.2 for the corresponding targets listed below. The mod can still find the original MineBackup when the new FolderRewind endpoint is absent. Finish any pending restore before upgrading and use one backup application per world during the transition.
+
 **Using the original MineBackup application (1.17.0+)?** Its first-run wizard lets you select your saves, choose a backup destination, and install KnotLink. After the wizard, continue at step 3 to install the game mod. Spigot and Paper servers use MineBackupPlugin. [Download MineBackup](https://github.com/Leafuke/MineBackup/releases) · [Spigot/Paper installation guide](https://folderrewind.top/en/docs/guides/minecraft/minebackup-plugin)
 
 <a href="https://apps.microsoft.com/detail/9nwsdgxdqws4?referrer=appbadge&mode=direct">

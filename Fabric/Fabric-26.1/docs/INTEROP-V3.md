@@ -10,6 +10,10 @@ Version 4.0.0 uses Minecraft interoperability v3 on every maintained mod build. 
 
 In 4.0.1, confirmed offline instances are skipped. Without a pin, a single matching online project starts immediately. With several matches, the first manual backup asks an authorized caller to choose and retains the comment. The selection is shared for the server-world session. Pinning persists across sessions. If a pinned project is unavailable, restore it or explicitly select another one.
 
+在 Windows 上，已同步的九个 4.0.2 目标优先从 `%USERPROFILE%\FolderRewind\interop-v3` 查找后端。新目录不存在端点或端点已确认离线时，才回退到 `%LOCALAPPDATA%\FolderRewind\interop-v3`；超时或无法验证的记录不会触发回退。绑定中的会话、未决回执、世界重开与专服交接保留原目录；旧记录没有目录标记时按旧目录处理。升级前完成未决还原，过渡期每个世界使用一套备份软件。
+
+On Windows, the nine synchronized 4.0.2 targets look under `%USERPROFILE%\FolderRewind\interop-v3` first. They check the previous `%LOCALAPPDATA%\FolderRewind\interop-v3` location only when the new location has no endpoint or the endpoint is confirmed offline. Timeouts and unverified records do not trigger fallback. Existing bindings, pending receipts, world reopening and dedicated handoffs retain their original location; records without a location use the legacy location. Finish pending restores before upgrading and use one backup application per world during the transition.
+
 ## 热备、还原与副本
 
 热备份先保存并等待已排队的 POI 和存档数据写入，再允许备份软件读取。读取期间延后区块自动保存、POI 定时写入和实体卸载持久化。玩家退出和第三方模组仍可写入自己的数据。强制存盘会结束本次协调，最终结果由后端确认。
