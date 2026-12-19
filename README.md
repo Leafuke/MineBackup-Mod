@@ -14,12 +14,12 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 
 ## Install and make your first backup
 
-1. **Open FolderRewind on the Windows computer that hosts the world.** In **Settings → Presets**, expand **Starter presets** and click **Install preset** under **Minecraft starter preset**. The preset enables the MineRewind plugin. MineBackup-Mod 4.0 requires MineRewind 1.11.0 or later when used with FolderRewind. If the local KnotLink service is missing, follow the prompts to open and finish its installer. This service connects the game to FolderRewind. [Download FolderRewind](https://folderrewind.top/en/download/)
+1. **Open FolderRewind on the Windows computer that hosts the world.** In **Settings → Presets**, expand **Starter presets** and click **Install preset** under **Minecraft starter preset**. The preset enables the MineRewind plugin. MineBackup-Mod 4.1 requires MineRewind 1.11.0 or later when used with FolderRewind. If the local KnotLink service is missing, follow the prompts to open and finish its installer. This service connects the game to FolderRewind. [Download FolderRewind](https://folderrewind.top/en/download/)
 2. From Home, choose **New backup project → Minecraft** and select the Java world you play in. Check the save path, choose a backup destination outside the world folder, and create the project. Choose **Version history** as the backup method to keep individual restore points. [Find your world and create a project](https://folderrewind.top/en/docs/guides/minecraft/quick-start)
 3. Choose the mod JAR for your Minecraft version and loader from the table below. Put it in the `mods` directory of the instance hosting the world. For singleplayer or LAN, use the host's game instance. On a dedicated server, use the server instance. Fabric also requires **Fabric API** for that Minecraft version. [Download MineBackup-Mod](https://github.com/Leafuke/MineBackup-Mod/releases)
 4. Leave your backup application running. Enter the world and run `/mb status` to check the project, then `/mb backup Before the Ender Dragon fight`. With no pin, the mod uses the only matching online project, or asks you to choose if several match. After the success message, use `/mb list backups` to find the entry by date and comment.
 
-**Windows compatibility.** FolderRewind 1.11.4 uses a new shared folder and pairs with MineBackup-Mod 4.0.2 for the corresponding targets listed below. The mod can still find the original MineBackup when the new FolderRewind endpoint is absent. Finish any pending restore before upgrading and use one backup application per world during the transition.
+**Windows compatibility.** FolderRewind 1.11.4 uses a new shared folder. MineBackup-Mod 4.0.2 introduced support for that location, and 4.1.0 keeps it. The mod can still find the original MineBackup when the new FolderRewind endpoint is absent. Finish any pending restore before upgrading and use one backup application per world during the transition.
 
 **Using the original MineBackup application (1.17.0+)?** Its first-run wizard lets you select your saves, choose a backup destination, and install KnotLink. After the wizard, continue at step 3 to install the game mod. Spigot and Paper servers use MineBackupPlugin. [Download MineBackup](https://github.com/Leafuke/MineBackup/releases) · [Spigot/Paper installation guide](https://folderrewind.top/en/docs/guides/minecraft/minebackup-plugin)
 
@@ -31,15 +31,25 @@ Back up the world you're playing in, find a restore point in chat, or schedule a
 
 | Loader | Minecraft | Mappings | Java |
 | --- | --- | --- | ---: |
-| Fabric | 1.21–1.21.8 | Yarn | 21 |
+| Fabric | 1.21–1.21.1 | Yarn | 21 |
+| Fabric | 1.21.2–1.21.4 | Yarn | 21 |
+| Fabric | 1.21.5–1.21.8 | Yarn | 21 |
 | Fabric | 1.21.11 | Mojang | 21 |
 | Fabric | 26.1–26.1.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.2 | Mojang, unobfuscated | 25 |
 | Fabric | 26.3 | Mojang, unobfuscated | 25 |
 | Fabric | 26.4 | Mojang, unobfuscated | 25 |
-| NeoForge | 1.21–1.21.8 | Parchment | 21 |
+| NeoForge | 1.21–1.21.1 | Parchment | 21 |
+| NeoForge | 1.21.2–1.21.4 | Mojang | 21 |
+| NeoForge | 1.21.5–1.21.8 | Mojang | 21 |
 | NeoForge | 26.1–26.1.2 | Mojang, unobfuscated | 25 |
-| Forge | 1.20–1.20.4 | Mojang | 17 |
+| Forge | 1.20–1.20.1 | Mojang | 17 |
+
+**Upgrading from 4.0.x to 4.1.0**
+
+Finish any pending restore and rejoin. Stop the game or server, remove the old MineBackup JAR and keep your settings. Install one file matching your loader and version range. For example, Fabric 1.21.4 uses `minebackup-fabric-1.21.2-1.21.4-4.1.0.jar`. Forge 1.20.2–1.20.4 is no longer maintained. Skip the update on those versions even if an older build offers it.
+
+When your desktop backend supports cloud restore and automatic downloads are enabled, choose an eligible backup in `/mb list backups` or `/mb restore` completion. Download and verification happen while the world stays online. Check the desktop app if preparation fails.
 
 Fabric 1.21.9–1.21.10 is archived. The repository retains its 3.3.2 source. [Release workflow for maintained builds](.github/workflows/release-maintained-builds.yml)
 
@@ -81,6 +91,7 @@ Run `/mb help` in game to see the commands available to you. Branch switching re
 - [Restore a world from chat](https://folderrewind.top/en/docs/guides/minecraft/minebackup-mod#restore-world) · [Configure a dedicated server's restart script](https://folderrewind.top/en/docs/guides/minecraft/minebackup-mod#server-restore) · [Troubleshoot connection and restore problems](https://folderrewind.top/en/docs/guides/minecraft/troubleshooting)
 - [Minecraft guides](https://folderrewind.top/en/docs/guides/minecraft/overview) · [Death Rewind](https://folderrewind.top/en/docs/guides/minecraft/death-rewind) · [Just Enough Accidents](https://folderrewind.top/en/docs/guides/minecraft/just-enough-accidents)
 - To build, open the target project's directory and run `.\gradlew.bat build` on Windows or `./gradlew build` on Linux or macOS with the JDK listed above. Addons can request backups and restores through API v2. [API v2 reference](Fabric/Fabric-26.1/docs/API-v2.md)
+- [Shared source layout, build and verification](docs/MAINTENANCE.md)
 
 ## License
 

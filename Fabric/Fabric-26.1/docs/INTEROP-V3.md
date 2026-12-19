@@ -1,8 +1,8 @@
 # Minecraft 联动 v3 / Minecraft interoperability v3
 
-MineBackup-Mod 4.0.0 的八个维护目标使用 Minecraft 应用层联动 v3。请在托管世界的机器上运行 KnotLink 和提供 v3 的备份软件。一代使用 MineBackup 主程序，二代使用 FolderRewind 与提供相应能力的 MineRewind 插件。按主程序说明启用联动并配置准确的世界来源。KnotLink 服务和 Minecraft 应用层联动各有版本，请以本次后端实际声明的联动能力为准。[一代主程序发布页](https://github.com/Leafuke/MineBackup/releases) · [二代主程序下载页](https://folderrewind.top/download/) · [MineRewind 发布页](https://github.com/Leafuke/FolderRewind-Plugin-Minecraft/releases)
+MineBackup-Mod 4.1.0 的十三个维护目标使用 Minecraft 应用层联动 v3。请在托管世界的机器上运行 KnotLink 和提供 v3 的备份软件。一代使用 MineBackup 主程序，二代使用 FolderRewind 与提供相应能力的 MineRewind 插件。按主程序说明启用联动并配置准确的世界来源。KnotLink 服务和 Minecraft 应用层联动各有版本，请以本次后端实际声明的联动能力为准。[一代主程序发布页](https://github.com/Leafuke/MineBackup/releases) · [二代主程序下载页](https://folderrewind.top/download/) · [MineRewind 发布页](https://github.com/Leafuke/FolderRewind-Plugin-Minecraft/releases)
 
-Version 4.0.0 uses Minecraft interoperability v3 on every maintained mod build. Install a capable first-generation MineBackup desktop build or FolderRewind with a v3-capable MineRewind plugin. Run the backend and local KnotLink service on the world host. Use the exact world directory as the project source.
+Version 4.1.0 uses Minecraft interoperability v3 on every maintained mod build. Install a capable first-generation MineBackup desktop build or FolderRewind with a v3-capable MineRewind plugin. Run the backend and local KnotLink service on the world host. Use the exact world directory as the project source.
 
 ## 按世界选项目
 
@@ -10,9 +10,9 @@ Version 4.0.0 uses Minecraft interoperability v3 on every maintained mod build. 
 
 In 4.0.1, confirmed offline instances are skipped. Without a pin, a single matching online project starts immediately. With several matches, the first manual backup asks an authorized caller to choose and retains the comment. The selection is shared for the server-world session. Pinning persists across sessions. If a pinned project is unavailable, restore it or explicitly select another one.
 
-在 Windows 上，已同步的九个 4.0.2 目标优先从 `%USERPROFILE%\FolderRewind\interop-v3` 查找后端。新目录不存在端点或端点已确认离线时，才回退到 `%LOCALAPPDATA%\FolderRewind\interop-v3`；超时或无法验证的记录不会触发回退。绑定中的会话、未决回执、世界重开与专服交接保留原目录；旧记录没有目录标记时按旧目录处理。升级前完成未决还原，过渡期每个世界使用一套备份软件。
+在 Windows 上，4.1.0 的十三个目标优先从 `%USERPROFILE%\FolderRewind\interop-v3` 查找后端。新目录不存在端点或端点已确认离线时，才回退到 `%LOCALAPPDATA%\FolderRewind\interop-v3`；超时或无法验证的记录不会触发回退。绑定中的会话、未决回执、世界重开与专服交接保留原目录；旧记录没有目录标记时按旧目录处理。升级前完成未决还原，过渡期每个世界使用一套备份软件。
 
-On Windows, the nine synchronized 4.0.2 targets look under `%USERPROFILE%\FolderRewind\interop-v3` first. They check the previous `%LOCALAPPDATA%\FolderRewind\interop-v3` location only when the new location has no endpoint or the endpoint is confirmed offline. Timeouts and unverified records do not trigger fallback. Existing bindings, pending receipts, world reopening and dedicated handoffs retain their original location; records without a location use the legacy location. Finish pending restores before upgrading and use one backup application per world during the transition.
+On Windows, the thirteen 4.1.0 targets look under `%USERPROFILE%\FolderRewind\interop-v3` first. They check the previous `%LOCALAPPDATA%\FolderRewind\interop-v3` location only when the new location has no endpoint or the endpoint is confirmed offline. Timeouts and unverified records do not trigger fallback. Existing bindings, pending receipts, world reopening and dedicated handoffs retain their original location; records without a location use the legacy location. Finish pending restores before upgrading and use one backup application per world during the transition.
 
 ## 热备、还原与副本
 
@@ -31,7 +31,7 @@ Hot backup drains queued POI and saved-data writes before the backend reads the 
 - 若本机 KnotLink 服务无法连接，检查它与主程序是否在运行。Windows 可在 FolderRewind「设置 → 预设 → Minecraft 入门预设」安装，也可查看[服务发布页](https://github.com/KnotLink-Protocol/KnotLinkService/releases)。
 - 接收回执中断时，应按原后端域和任务编号查询原事务。未知还原结果期间保持世界关闭。附属模组可用 `observeOperation(domainId, operationId)`。玩家可点击云任务消息中的「查询任务」，悬停查看完整命令。控制台可直接使用回显的 `/mb cloud status <后端域> <任务编号>`。[API v2](API-v2.md)
 
-手动备份向当前世界的玩家报告保存进度和结果。定时备份平时只报告结果。成功时优先显示备份软件给出的名称，查不到时显示备份编号。文件结果与重进提示分别确认磁盘和游戏状态。[玩家反馈人工验收](MANUAL-FEEDBACK-zh.md)
+手动备份向当前世界的玩家报告保存进度和结果。定时备份平时只报告结果。成功时优先显示备份软件给出的名称，查不到时显示备份编号。文件结果与重进提示分别确认磁盘和游戏状态。[玩家反馈人工验收](MANUAL-MATRIX-zh.md#玩家反馈)
 
 ## 分支目录与云操作
 
@@ -57,4 +57,4 @@ With a supported MineBackup or FolderRewind desktop backend and automatic restor
 
 ## 验证资料
 
-Fabric 26.1 离线协议样本取自 FolderRewind 提交 `877b31e103d60985b5e372781b41720b65582bee` 的 `tests/Fixtures/MinecraftInteropV3/wire.json`，SHA-256 为 `0964d7491c11d6fe5c1405820a0a47d83013bc1574b62e0f3fc17cf2e215512d`。各维护目标的真实后端验收状态见[维护矩阵](MANUAL-MATRIX-zh.md)。
+[共享离线协议样本](../../../tests/shared/resources/interop-v3/wire.json)取自 FolderRewind 提交 `877b31e103d60985b5e372781b41720b65582bee` 的 `tests/Fixtures/MinecraftInteropV3/wire.json`。LF 换行时 SHA-256 为 `3939ecd142721c17d547876fe6588467cb32901b75f3741949e32cf30be915a9`，CRLF 换行时为 `0964d7491c11d6fe5c1405820a0a47d83013bc1574b62e0f3fc17cf2e215512d`。各维护目标的真实后端验收状态见[维护矩阵](MANUAL-MATRIX-zh.md)。

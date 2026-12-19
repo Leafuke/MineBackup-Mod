@@ -1,6 +1,6 @@
 # Dedicated-server restore and branch-switch operations
 
-MineBackup-Mod 4.0.0 coordinates `/mb restore` for the current world and branch switches on capable FolderRewind projects. The bundled Sidecar owns the restart after the server stops. Dedicated servers use the current-world command and its release gate.
+MineBackup-Mod 4.1.0 coordinates `/mb restore` for the current world and branch switches on capable FolderRewind projects. The bundled Sidecar owns the restart after the server stops. Dedicated servers use the current-world command and its release gate.
 
 ## Configuration
 

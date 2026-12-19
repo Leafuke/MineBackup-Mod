@@ -49,7 +49,7 @@
 
 ## 核对范围
 
-以 Fabric 26.1 的 MineBackup-Mod 4.0.1（`8e42af3`）追踪玩家命令、API、协议和结果显示，横向核对既有八个维护目标的云操作、分支目录、热保存和回执实现。工作区的发布矩阵另含开发中的 Fabric 26.4。后端核对一代 v1.17.0（`03dbacf3`）、二代 Host 工作树（`5ae1faab`，工程标注 1.11.2.0）及 MineRewind 工作树（`fb48126a`，清单标注 1.11.1）。二代引文固定到与本次所引文件内容相同的远端提交。结论属于源码和协议核对，本次未做游戏、专服重启或真实云连接的端到端实测。[维护矩阵](../../../.github/workflows/release-maintained-builds.yml) · [目录与云回执测试](../src/test/java/com/leafuke/minebackup/runtime/BackupViewTest.java) · [保护回执测试](../src/test/java/com/leafuke/minebackup/runtime/BackupProtectionTest.java)
+以 Fabric 26.1 的 MineBackup-Mod 4.0.1（`8e42af3`）追踪玩家命令、API、协议和结果显示，横向核对既有八个维护目标的云操作、分支目录、热保存和回执实现。工作区的发布矩阵另含开发中的 Fabric 26.4。后端核对一代 v1.17.0（`03dbacf3`）、二代 Host 工作树（`5ae1faab`，工程标注 1.11.2.0）及 MineRewind 工作树（`fb48126a`，清单标注 1.11.1）。二代引文固定到与本次所引文件内容相同的远端提交。结论属于源码和协议核对，本次未做游戏、专服重启或真实云连接的端到端实测。[维护矩阵](../../../.github/workflows/release-maintained-builds.yml) · [目录与云回执测试](../../../tests/shared/java/com/leafuke/minebackup/runtime/BackupViewTest.java) · [保护回执测试](../../../tests/shared/java/com/leafuke/minebackup/runtime/BackupProtectionTest.java)
 
 [g1-external]: https://github.com/Leafuke/MineBackup/blob/03dbacf3460ab0935a723f7bbe18693162d8bf00/MineBackup/src/runtime/InteropExecution.cpp#L268
 [g1-match]: https://github.com/Leafuke/MineBackup/blob/03dbacf3460ab0935a723f7bbe18693162d8bf00/MineBackup/src/runtime/MinecraftInterop.cpp#L393
@@ -78,10 +78,10 @@
 [g2-warnings]: https://github.com/Leafuke/FolderRewind/blob/41c33f501b53c0264ac567cfabdab7d502b03a9d/src/FolderRewind/Services/KnotLink/MinecraftInteropService.Operations.cs#L314
 [g2-newbranch]: https://github.com/Leafuke/FolderRewind/blob/41c33f501b53c0264ac567cfabdab7d502b03a9d/src/FolderRewind/ViewModels/History/HistoryPageViewModel.cs#L820
 [spec]: https://github.com/Leafuke/FolderRewind/blob/41c33f501b53c0264ac567cfabdab7d502b03a9d/docs/specifications/minecraft-interop-v3.md#L74
-[mod-options]: ../src/main/java/com/leafuke/minebackup/runtime/InteropRequests.java#L217
-[mod-caps]: ../src/main/java/com/leafuke/minebackup/interop/InteropClient.java#L436
-[mod-parse]: ../src/main/java/com/leafuke/minebackup/runtime/BackupCatalogParser.java#L63
-[mod-ready]: ../src/main/java/com/leafuke/minebackup/runtime/BackupViews.java#L69
-[mod-buttons]: ../src/main/java/com/leafuke/minebackup/command/BackupBrowser.java#L137
-[mod-warnings]: ../src/main/java/com/leafuke/minebackup/interop/InteropSnapshot.java#L122
-[mod-chat]: ../src/main/java/com/leafuke/minebackup/runtime/OperationChat.java#L223
+[mod-options]: ../../../common/src/main/java/com/leafuke/minebackup/runtime/InteropRequests.java
+[mod-caps]: ../../../common/src/main/java/com/leafuke/minebackup/interop/InteropClient.java
+[mod-parse]: ../../../common/src/main/java/com/leafuke/minebackup/runtime/BackupCatalogParser.java
+[mod-ready]: ../../../common/src/main/java/com/leafuke/minebackup/runtime/BackupViews.java
+[mod-buttons]: ../../../platform/fabric-mojang/src/main/java/com/leafuke/minebackup/command/BackupBrowser.java
+[mod-warnings]: ../../../common/src/main/java/com/leafuke/minebackup/interop/InteropSnapshot.java
+[mod-chat]: ../../../platform/mojang/src/main/java/com/leafuke/minebackup/runtime/OperationChat.java

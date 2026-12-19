@@ -1,6 +1,6 @@
 # Disposable dedicated-server restore checklist
 
-## MineBackup-Mod 4.0.0
+## MineBackup-Mod 4.1.0
 
 Run with a disposable dedicated server, world, v3 backend, and start script. Record the backend domain, operation ID and handoff ID. Fill in the result for the matching loader and Minecraft version. [Maintained build matrix](MANUAL-MATRIX-zh.md)
 
@@ -15,7 +15,7 @@ Run with a disposable dedicated server, world, v3 backend, and start script. Rec
 
 ## 3.x historical acceptance
 
-The checked entries below record testing of the earlier protocol. See [current Sidecar setup](DEDICATED-RESTORE.md) for 4.0.0.
+The checked entries below record testing of the earlier protocol. See [current Sidecar setup](DEDICATED-RESTORE.md) for 4.1.0.
 
 - [x] With no script candidate, `/mb restore` is rejected and the server stays online.
 - [x] With multiple candidates, restore is rejected until one explicit path is configured.

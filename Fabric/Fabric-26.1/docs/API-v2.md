@@ -1,6 +1,6 @@
 # MineBackup API v2
 
-API v2 is shipped in `com.leafuke.minebackup.api.v2` on all nine maintained
+API v2 is shipped in `com.leafuke.minebackup.api.v2` on all thirteen maintained
 MineBackup-Mod builds. Its public types are independent of Minecraft,
 loaders, KnotLink, and chat components. Completion callbacks may run on a
 worker thread. Dispatch game and UI work to the appropriate game thread.
@@ -121,7 +121,7 @@ world has been restored or the new server is online.
 
 ## Restoring a previously selected backup
 
-The nine synchronized 4.0.2 targets expose `prepareRestore` for integrations
+The thirteen 4.1.0 targets expose `prepareRestore` for integrations
 that must bind a restore to an exact `BackupReference`. Recheck the selected
 branch, revision, local availability and readiness before preparing. The
 reference's domain, target and backup ID must match the current world binding
@@ -142,6 +142,22 @@ verify the current source after re-entry. A restart script starting does not
 prove the restore succeeded, and an observation timeout must not trigger another
 write. API v2 remains version 2; probe for the actual methods and types before
 loading an adapter, since older JARs do not provide this extension.
+
+## Cloud downloads in 4.1.0
+
+All 13 builds retain the four-argument `BackupView.Entry` constructor. It
+sets `cloudRestorable()` to false. The new flag is separate from `ready()`.
+It requires a live binding with `restoreCloud`, the restore capability for
+the current environment, and an eligible row. Check both the target and the
+operation capability before offering a cloud restore.
+
+A player selecting a specific backup through the current-world command
+allows the desktop backend to prepare it when supported. API callers must
+explicitly opt in with `request.withParameter("allow_cloud_download", "true")`
+on a selected current-world backup. Check the RESTORE parameter declaration
+first. Leave the parameter absent for a local request. Explicit other-target
+operations cannot request downloads. The desktop app owns credentials,
+download and verification. A timeout does not authorize another restore.
 
 ## Planned integration patterns
 
@@ -176,7 +192,7 @@ for display and tolerate absent time, size, and comment metadata.
 
 ## Backend capabilities, diagnostics, and countdown cancellation
 
-All nine maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. These additions first appeared in 3.4.0. `API_VERSION` stays 2 and the existing public record constructors remain available. The default methods return `UNSUPPORTED` for implementations without those features.
+All thirteen maintained mod builds expose `backendCapabilities`, `backendStatus`, and `cancelRestore`. These additions first appeared in 3.4.0. `API_VERSION` stays 2 and the existing public record constructors remain available. The default methods return `UNSUPPORTED` for implementations without those features.
 
 In 4.0.0 `backendCapabilities` projects the selected v3 target's advertised capabilities into the existing API result. A request created with `refreshed()` refreshes discovery first. `backendStatus` reads the v3 status catalog, with separate observations for query and signal. Fields can be absent. Capability and transport results are advisory; still handle rejection when submitting the operation. Older protocol routes are probed for read-only diagnostics.
 
@@ -187,7 +203,7 @@ Localize the structured `OperationFailure.code()` in user interfaces and retain 
 
 ## Protected backups
 
-The nine maintained targets expose these additive API v2 methods:
+The thirteen maintained targets expose these additive API v2 methods:
 
 ```java
 api.setBackupProtection(BackupProtectionRequest.set("addon:pin", backupId, true));

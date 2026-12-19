@@ -1,6 +1,6 @@
 # MineBackup-Mod configuration and permissions
 
-This reference covers the eight maintained MineBackup-Mod 4.0.0 builds. Configure
+This reference covers the thirteen maintained MineBackup-Mod 4.1.0 builds. Configure
 backup sources, credentials, and cloud providers in the desktop application.
 
 ## In-game settings
@@ -142,7 +142,7 @@ atoms. The integrated-server world owner has access automatically. Other callers
 use `minebackup:command/admin`, the corresponding capability, or vanilla moderator
 permission (OP level 2). The dedicated server console has moderator access.
 
-The Fabric and NeoForge builds for 1.21–1.21.8 and the Forge build for 1.20–1.20.4 authorize the integrated-server
+The Fabric and NeoForge builds for 1.21–1.21.8 and the Forge build for 1.20–1.20.1 authorize the integrated-server
 world owner and use OP level 2 for dedicated server commands. The permission atoms
 below apply to the builds using native nodes.
 
