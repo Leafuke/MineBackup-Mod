@@ -63,7 +63,7 @@ class CurrentWorldOperationCoordinatorTest {
         handle.cancel();
         var zero = coordinator.restoreCurrent(base.withCountdownSeconds(0));
         assertFalse(zero.phase() == OperationPhase.COUNTING_DOWN);
-        assertFalse(gateway.requests.getLast().serialize().contains("countdown"));
+        assertFalse(gateway.requests.get(gateway.requests.size() - 1).serialize().contains("countdown"));
     }
 
     @AfterEach
@@ -78,7 +78,7 @@ class CurrentWorldOperationCoordinatorTest {
 
         assertEquals(OperationPhase.RUNNING, handle.phase());
         assertEquals(1, gateway.requests.size());
-        assertTrue(gateway.requests.getFirst().serialize().contains("cmd=BACKUP"));
+        assertTrue(gateway.requests.get(0).serialize().contains("cmd=BACKUP"));
 
         coordinator.handleSignal(Map.of(
                 "event", "backup_success",
@@ -100,7 +100,7 @@ class CurrentWorldOperationCoordinatorTest {
                         .withParameter("compression_method", "zstd level=9"));
 
         Map<String, String> backupFields =
-                KnotLinkCodec.parse(gateway.requests.getFirst().serialize());
+                KnotLinkCodec.parse(gateway.requests.get(0).serialize());
         assertEquals("incremental", backupFields.get("backup_mode"));
         assertEquals("zstd level=9", backupFields.get("compression_method"));
         assertEquals("true", backupFields.get("current_save"));
@@ -182,7 +182,7 @@ class CurrentWorldOperationCoordinatorTest {
         assertEquals(RestoreControlResult.CONFIRMED, handle.confirm());
         assertEquals(RestoreControlResult.ALREADY_SUBMITTED, handle.confirm());
         assertEquals(1, gateway.requests.size());
-        assertTrue(gateway.requests.getFirst().serialize().contains("cmd=RESTORE"));
+        assertTrue(gateway.requests.get(0).serialize().contains("cmd=RESTORE"));
 
         coordinator.completeClientRejoin(true, null);
         RestoreResult result = handle.completion().toCompletableFuture().get(1, TimeUnit.SECONDS);
@@ -364,7 +364,8 @@ class CurrentWorldOperationCoordinatorTest {
     @Test
     void cancellationRacingExpiryHasExactlyOneWinnerAndConfirmationCannotDoubleSubmit() throws Exception {
         var workers = Executors.newFixedThreadPool(2);
-        try (var clockScheduler = new CapturingScheduler()) {
+        var clockScheduler = new CapturingScheduler();
+        try {
             for (int i = 0; i < 60; i++) {
                 var clock = new java.util.concurrent.atomic.AtomicLong(0);
                 var events = new RecordingCountdownListener();
@@ -387,7 +388,10 @@ class CurrentWorldOperationCoordinatorTest {
                 assertEquals(events.submitted, localGateway.requests.size());
                 coordinator.close();
             }
-        } finally { workers.shutdownNow(); }
+        } finally {
+            clockScheduler.shutdownNow();
+            workers.shutdownNow();
+        }
     }
 
     @Test

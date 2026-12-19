@@ -16,7 +16,7 @@ class BackupCatalogParserTest {
         assertEquals(0, BackupCatalogParser.parseLegacy("").size());
         var entries = BackupCatalogParser.parseLegacy("a.7z;b.7z;a.7z");
         assertEquals(2, entries.size());
-        assertEquals("a.7z", entries.getFirst().backupId().value());
+        assertEquals("a.7z", entries.get(0).backupId().value());
     }
 
     @Test
@@ -30,8 +30,8 @@ class BackupCatalogParserTest {
         assertEquals(3, entries.size());
         assertEquals(
                 Instant.parse("2026-07-30T03:29:54Z"),
-                entries.getFirst().createdAt().orElseThrow());
-        assertEquals("before boss", entries.getFirst().comment().orElseThrow());
+                entries.get(0).createdAt().orElseThrow());
+        assertEquals("before boss", entries.get(0).comment().orElseThrow());
         assertTrue(entries.get(1).comment().isEmpty());
         assertEquals("latest", entries.get(2).comment().orElseThrow());
     }
@@ -43,8 +43,8 @@ class BackupCatalogParserTest {
                 ZoneId.of("UTC"));
 
         assertEquals(2, entries.size());
-        assertTrue(entries.getFirst().createdAt().isEmpty());
-        assertTrue(entries.getFirst().comment().isEmpty());
+        assertTrue(entries.get(0).createdAt().isEmpty());
+        assertTrue(entries.get(0).comment().isEmpty());
         assertTrue(entries.get(1).createdAt().isEmpty());
     }
 
@@ -64,13 +64,13 @@ class BackupCatalogParserTest {
                  {"backupRef":"unknown","label":"unknown.7z","comment":"","createdAt":"invalid"}]
                 """).getAsJsonArray();
         var entries = BackupCatalogParser.parseInterop(rows);
-        assertEquals("archive.7z", entries.getFirst().label().orElseThrow());
-        assertEquals("   updated [note]   ", entries.getFirst().comment().orElseThrow());
-        assertEquals(Instant.parse("2026-12-01T05:34:14.123456700Z"), entries.getFirst().createdAt().orElseThrow());
+        assertEquals("archive.7z", entries.get(0).label().orElseThrow());
+        assertEquals("   updated [note]   ", entries.get(0).comment().orElseThrow());
+        assertEquals(Instant.parse("2026-12-01T05:34:14.123456700Z"), entries.get(0).createdAt().orElseThrow());
         assertTrue(entries.get(1).comment().isEmpty());
         assertTrue(entries.get(1).createdAt().isEmpty());
-        assertEquals("", entries.getLast().comment().orElseThrow());
-        assertTrue(entries.getLast().createdAt().isEmpty());
+        assertEquals("", entries.get(entries.size() - 1).comment().orElseThrow());
+        assertTrue(entries.get(entries.size() - 1).createdAt().isEmpty());
     }
 
     @Test
@@ -79,6 +79,6 @@ class BackupCatalogParserTest {
         String name = "[Smart][2026-12-01_13-34-14]World [note]-1234.tar";
         assertEquals(Instant.parse("2026-12-01T05:34:14Z"),
                 BackupCatalogParser.archiveTimestamp(name, zone).orElseThrow());
-        assertTrue(BackupCatalogParser.parseLegacy(name, zone).getFirst().createdAt().isEmpty());
+        assertTrue(BackupCatalogParser.parseLegacy(name, zone).get(0).createdAt().isEmpty());
     }
 }

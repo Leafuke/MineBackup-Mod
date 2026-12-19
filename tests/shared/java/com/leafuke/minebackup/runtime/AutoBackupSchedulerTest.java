@@ -41,7 +41,7 @@ class AutoBackupSchedulerTest {
         AutoBackupScheduler scheduler = scheduler(executor, reminders);
         scheduler.activateForTest(world("A"), WorldAutomationConfigStore.Settings.remind(15));
 
-        executor.tasks.getFirst().run();
+        executor.tasks.get(0).run();
 
         assertEquals(1, reminders.get());
         assertEquals(2, executor.tasks.size());
@@ -54,7 +54,7 @@ class AutoBackupSchedulerTest {
         AtomicInteger reminders = new AtomicInteger();
         AutoBackupScheduler scheduler = scheduler(executor, reminders);
         scheduler.activateForTest(world("A"), WorldAutomationConfigStore.Settings.remind(15));
-        Runnable stale = executor.tasks.getFirst();
+        Runnable stale = executor.tasks.get(0);
 
         scheduler.activateForTest(world("B"), WorldAutomationConfigStore.Settings.remind(30));
         stale.run();
@@ -75,7 +75,7 @@ class AutoBackupSchedulerTest {
         completion.complete(new BackupResult(
                 BackupResult.Outcome.NO_CHANGES, Optional.empty(), Optional.empty()));
 
-        assertTrue(executor.futures.getFirst().cancelled);
+        assertTrue(executor.futures.get(0).cancelled);
         assertEquals(2, executor.tasks.size());
     }
 

@@ -20,8 +20,8 @@ class BackupViewTest {
         rows.add(object("backupRef","abc","label","file","local",false));
         var view = BackupViews.parse(binding,true,Optional.empty(),rows);
         assertTrue(view.divergent());
-        assertFalse(view.entries().getFirst().local());
-        assertEquals(new BackupReference(domain,"project/world",BackupId.of("abc")), view.entries().getFirst().reference());
+        assertFalse(view.entries().get(0).local());
+        assertEquals(new BackupReference(domain,"project/world",BackupId.of("abc")), view.entries().get(0).reference());
         assertThrows(IOException.class, () -> BackupViews.parse(binding,true,Optional.of(new BranchRef(domain,"project/world",UUID.randomUUID())),rows));
     }
 

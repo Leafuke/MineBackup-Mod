@@ -48,6 +48,30 @@ class SidecarReliabilityTest {
         if (Boolean.getBoolean("minebackup.test.unionRequired")) assertTrue(unionTested, "Loader union provider must be exercised");
     }
 
+    @Test void packagedHandoffWithoutAuthorityNeverAnnouncesReady() throws Exception {
+        Path jar = Path.of(System.getProperty("minebackup.test.jar"));
+        Path gson = Path.of(com.google.gson.Gson.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        String classpath = SidecarClasspath.resolve(List.of(jar)) + File.pathSeparator + gson;
+        String executable = Path.of(System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java").toString();
+        UUID operation = UUID.randomUUID(), owner = UUID.randomUUID();
+        var handoff = com.leafuke.minebackup.interop.InteropWire.object("operationId", operation, "handoffId", owner);
+        Files.writeString(temporary.resolve("handoff.json"), handoff.toString());
+        var child = new ProcessBuilder(executable, "-cp", classpath, DedicatedRestoreSidecar.class.getName(),
+                temporary.toString()).redirectErrorStream(true).start();
+        try {
+            assertTrue(child.waitFor(10, TimeUnit.SECONDS));
+            assertEquals(0, child.exitValue(), new String(child.getInputStream().readAllBytes()));
+            assertFalse(Files.exists(temporary.resolve("ready.json")));
+            var result = com.leafuke.minebackup.interop.InteropFiles.readObject(temporary.resolve("result.json"));
+            assertEquals("unconfirmed", result.get("outcome").getAsString());
+            assertEquals(operation.toString(), result.get("operationId").getAsString());
+            assertEquals(owner.toString(), result.get("handoffId").getAsString());
+        } finally {
+            child.destroyForcibly();
+        }
+    }
+
     @Test void startupFailureTimeoutCancellationAndEarlyExitNeverLeaveChildRunning() throws Exception {
         AtomicLong clock = new AtomicLong();
         var process = new FakeProcess();
