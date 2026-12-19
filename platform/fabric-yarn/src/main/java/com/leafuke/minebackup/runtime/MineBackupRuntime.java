@@ -1,0 +1,945 @@
+package com.leafuke.minebackup.runtime;
+
+import com.leafuke.minebackup.compat.TextEvents;
+import com.leafuke.minebackup.MineBackup;
+import com.leafuke.minebackup.api.v2.BackupRequest;
+import com.leafuke.minebackup.api.v2.BackupResult;
+import com.leafuke.minebackup.api.v2.MessageSlot;
+import com.leafuke.minebackup.api.v2.OperationFailure;
+import com.leafuke.minebackup.api.v2.OperationHandle;
+import com.leafuke.minebackup.client.ClientHooks;
+import com.leafuke.minebackup.client.RestoreUiMessages;
+import com.leafuke.minebackup.command.CommandPermissions;
+import com.leafuke.minebackup.config.Config;
+import com.leafuke.minebackup.config.WorldAutomationConfigStore.Settings;
+import com.leafuke.minebackup.api.v2.OperationType;
+import com.leafuke.minebackup.dedicated.DedicatedRestoreManager;
+import com.leafuke.minebackup.interop.*;
+import com.leafuke.minebackup.interop.InteropSnapshot.Ack;
+import com.leafuke.minebackup.restore.RestoreSession;
+import com.mojang.authlib.GameProfile;
+
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.text.Text;
+import net.minecraft.text.MutableText;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.util.WorldSavePath;
+
+import java.nio.file.Path;
+import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.function.Consumer;
+import com.leafuke.minebackup.api.v2.OperationPresentation;
+import net.minecraft.server.command.ServerCommandSource;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+public final class MineBackupRuntime extends CoreRuntime implements AutoCloseable {
+
+    private final InteropClient link =
+            new InteropClient(
+                    Config.restartDirectory().resolveSibling("interop-v3"),
+                    new InteropClient.Listener() {
+                        public void snapshot(InteropSnapshot value, InteropClient.Binding origin) {
+                            onSnapshot(value, origin);
+                        }
+
+                        public void actionAcknowledged(UUID operation, String kind) {
+                            if (!kind.equals("open")) return;
+                            Exit previous = exit;
+                            if (previous != null && previous.operation.equals(operation)) {
+                                synchronized (chats) { chats.remove(operation); }
+                                exit = null;
+                                MinecraftServer joined = server;
+                                if (joined != null)
+                                    joined.execute(
+                                            () ->
+                                                    link.enter(
+                                                            joined.getSavePath(WorldSavePath.ROOT),
+                                                            joined.isDedicated()));
+                                else link.leave(false);
+                            }
+                        }
+
+                        @Override public void receiptMissing(UUID id, InteropClient.Binding origin, String kind, String target) {
+                            if (kind.equals("cloudUpload") || kind.equals("cloudHistoryPull")) { cloud.uncertain(id); return; }
+                            if (kind.equals("setImportance")) return;
+                            var chat = chatFor(id, origin, target, kind.equals("backupAll"));
+                            if (chat != null) chat.unknown(InteropSnapshot.changesWorld(kind));
+                        }
+
+                        public void unconfirmed(UUID id, boolean restore) {
+                            OperationChat chat = chatForUnconfirmed(id);
+                            if (chat != null) chat.unknown(restore);
+                            cloud.uncertain(id);
+                            operations.unconfirmed(id);
+                            knotLink.unconfirmed(id);
+                        }
+
+                        public CompletionStage<Ack> perform(
+                                InteropClient.Binding b,
+                                InteropSnapshot s,
+                                long expiry,
+                                BooleanSupplier current) {
+                            return gameStep(b, s, expiry, current);
+                        }
+                    });
+    private final InteropRequests knotLink = new InteropRequests(link);
+    private volatile Exit exit;
+
+    private static final class Exit {
+        final MinecraftServer original;
+        final UUID operation;
+        final Path root;
+        final RestoreSession.RejoinInfo info;
+        OperationChat chat;
+        boolean checkout;
+        volatile boolean stopped, opening;
+        volatile long startBefore;
+
+        Exit(MinecraftServer server, UUID id, Path root, RestoreSession.RejoinInfo info) {
+            original = server;
+            operation = id;
+            this.root = root;
+            this.info = info;
+        }
+    }
+
+    private final LinkedHashMap<UUID, OperationChat> chats = new LinkedHashMap<>();
+    private final Set<UUID> announcedConnections = new HashSet<>();
+    private volatile String currentWorldName = "";
+    private final ScheduledExecutorService coordinator = Executors.newSingleThreadScheduledExecutor(
+            daemonThreadFactory());
+    private final CurrentWorldOperationCoordinator operations = new CurrentWorldOperationCoordinator(
+            knotLink::query,
+            coordinator,
+            () -> this.operationsAvailable,
+            () -> this.dedicatedServer,
+            () -> Config.get().restore().countdownSeconds(),
+            countdownListener());
+    private final CloudOperations cloud = new CloudOperations(knotLink, coordinator);
+    private final AutoSaveController autoSave = new AutoSaveController();
+    private final HotSaveCoordinator<MinecraftServer> hotSave =
+            new HotSaveCoordinator<>(autoSave, coordinator, System::nanoTime);
+
+    private final java.util.concurrent.ExecutorService sidecarWorker = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "minebackup-sidecar-start");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    {
+        operations.bindLifecycle(link::signalConnected, (token, p, f, done) -> done.run());
+        operations.useInterop(knotLink);
+        link.checkOperationBusy(operations::isBusy);
+    }
+
+    private final AutoBackupScheduler automaticBackups =
+            new AutoBackupScheduler(this::submitAutomatic, coordinator, this::broadcastAutomationReminder);
+    private final DedicatedRestoreManager dedicatedRestore =
+            new DedicatedRestoreManager(Config.restartDirectory());
+
+    // Accessed under the operations lock, alongside locally admitted restores.
+    private final Set<UUID> observedRestores = new java.util.HashSet<>();
+    private long observedRestoreGeneration;
+    private volatile MinecraftServer server;
+    private final FeedbackRouter feedback = new FeedbackRouter(() -> server);
+
+
+
+    public void registerEvents() {
+        ServerLifecycleEvents.SERVER_STARTING.register(this::onServerStarting);
+        ServerLifecycleEvents.SERVER_STARTED.register(
+                current -> {
+                    if (current.isDedicated())
+                        link.enter(current.getSavePath(WorldSavePath.ROOT), true);
+                });
+        ServerLifecycleEvents.SERVER_STOPPING.register(this::onServerStopping);
+        ServerLifecycleEvents.SERVER_STOPPED.register(this::onServerStopped);
+        ServerTickEvents.END_SERVER_TICK.register(hotSave::tick);
+        ServerLifecycleEvents.BEFORE_SAVE.register((current, flush, force) -> {
+            if (force) hotSave.beforeForcedSave(current);
+        });
+        ServerPlayConnectionEvents.JOIN.register(this::onPlayerJoin);
+    }
+
+    public boolean defersRegionWrites(ServerWorld level) {
+        return autoSave.defersRegionWrites(level);
+    }
+
+    @Override CurrentWorldOperationCoordinator operations() { return operations; }
+    @Override CloudOperations cloud() { return cloud; }
+    @Override AutoBackupScheduler automation() { return automaticBackups; }
+    @Override DedicatedRestoreManager dedicatedRestore() { return dedicatedRestore; }
+    @Override boolean hasServer() { return server != null; }
+
+    @Override public InteropRequests knotLink() {
+        return knotLink;
+    }
+
+
+    private void onPlayerJoin(
+            net.minecraft.server.network.ServerPlayNetworkHandler handler,
+            net.fabricmc.fabric.api.networking.v1.PacketSender sender,
+            MinecraftServer server) {
+        ServerPlayerEntity player = handler.getPlayer();
+        // Delay 1 second to ensure player is fully loaded
+        coordinator.schedule(
+                () -> server.execute(() -> OptionalFeedback.run("join", () -> sendAutomationStatusWelcome(server, player))),
+                1L,
+                TimeUnit.SECONDS);
+    }
+
+    private void sendAutomationStatusWelcome(MinecraftServer joiningServer, ServerPlayerEntity player) {
+        if (server != joiningServer || !operationsAvailable
+                || joiningServer.getPlayerManager().getPlayer(player.getUuid()) != player) {
+            return;
+        }
+        AutomationWelcomeMessage.build(
+                        currentWorldAutomation(),
+                        Config.get().joinStatusNotificationMode(),
+                        CommandPermissions.canUsePlayer(joiningServer, player))
+                .ifPresent(message -> player.sendMessage(message, false));
+    }
+
+    private void onServerStarting(MinecraftServer startingServer) {
+        synchronized (operations) {
+            observedRestores.clear();
+        }
+        server = startingServer;
+        operationsAvailable = true;
+        dedicatedServer = startingServer.isDedicated();
+
+        Config.load();
+        Path root = startingServer.getSavePath(WorldSavePath.ROOT).toAbsolutePath().normalize();
+        Exit pending = exit;
+        boolean expected = pending != null && pending.opening && pending.root.equals(root);
+        currentWorldName = startingServer.getSaveProperties().getLevelName();
+        if (currentWorldName.isBlank()) currentWorldName = root.getFileName().toString();
+        if (!expected) {
+            synchronized (chats) {
+                chats.clear();
+                announcedConnections.clear();
+            }
+            exit = null;
+            operations.worldStarted(root);
+            if (!dedicatedServer) link.enter(root, false);
+        }
+        sidecarWorker.execute(dedicatedRestore::loadLastResult);
+
+        AutoBackupScheduler.StartupResult autoStartup = automaticBackups.serverStarted(
+                startingServer.getSavePath(WorldSavePath.ROOT), startingServer.getSaveProperties().getLevelName());
+
+        switch (autoStartup.migration()) {
+            case MIGRATED -> {
+                MineBackup.LOGGER.info(
+                        "Bound the legacy automatic backup schedule to world '{}'.",
+                        autoStartup.worldName());
+                startingServer.execute(() -> feedback.broadcastOnServer(
+                        startingServer,
+                        Text.translatable(
+                                "minebackup.message.auto.world_migrated",
+                                autoStartup.worldName())));
+            }
+            case EXISTING_WORLD_PLAN_PRESERVED -> MineBackup.LOGGER.info(
+                    "Kept the existing world automation plan for '{}' while removing the legacy global schedule.",
+                    autoStartup.worldName());
+            case WORLD_WRITE_FAILED, GLOBAL_CLEAR_FAILED, WORLD_LOAD_FAILED -> {
+                MineBackup.LOGGER.error(
+                        "Unable to complete automatic backup migration for '{}': {}",
+                        autoStartup.worldName(),
+                        autoStartup.migration());
+                startingServer.execute(() -> feedback.broadcastOnServer(
+                        startingServer,
+                        Text.translatable("minebackup.message.auto.world_migration_failed")));
+            }
+            case NONE -> {
+            }
+        }
+
+        if (dedicatedServer) {
+            DedicatedRestoreManager.Availability availability = dedicatedRestore.availability(
+                    Config.get().dedicatedRestore(),
+                    Path.of("").toAbsolutePath());
+            if (availability.available()) {
+                MineBackup.LOGGER.info("MineBackup dedicated restore sidecar is available.");
+            } else {
+                MineBackup.LOGGER.warn(
+                        "MineBackup dedicated restore is unavailable: {}",
+                        availability.reason());
+            }
+        }
+
+        if (Config.consumeLegacyAutoBackupMigrationNotice()) {
+            MineBackup.LOGGER.warn(
+                    "Disabled legacy target-based automatic backup. Run /mb auto start <minutes> to configure current-world hot backup.");
+            startingServer.execute(() ->
+                    feedback.broadcastOnServer(
+                            startingServer,
+                            Text.translatable("minebackup.message.auto.legacy_disabled")));
+        }
+    }
+
+    private void onServerStopping(MinecraftServer stoppingServer) {
+        hotSave.stop(stoppingServer);
+        if (server != stoppingServer) return;
+        operationsAvailable = false;
+        automaticBackups.serverStopped();
+        operations.serverStopping(exit != null && exit.original == stoppingServer);
+        link.leave(exit != null && exit.original == stoppingServer);
+
+        if (dedicatedServer) {
+            close();
+        }
+    }
+
+    private void onServerStopped(MinecraftServer stoppedServer) {
+        Exit pending = exit;
+        if (pending != null && pending.original == stoppedServer)
+            pending.stopped = stoppedServer.getPlayerManager().getPlayerList().isEmpty();
+        if (server == stoppedServer) {
+            synchronized (chats) {
+                chats.entrySet().removeIf(entry -> pending == null || !entry.getKey().equals(pending.operation));
+                announcedConnections.clear();
+            }
+            server = null;
+            operationsAvailable = false;
+        }
+    }
+
+    public boolean presented(UUID id) {
+        OperationChat chat;
+        synchronized (chats) { chat = chats.get(id); }
+        return chat != null && chat.presented();
+    }
+
+    /** Register a private audience before an explicit target can produce its first receipt. */
+    public void trackTarget(UUID id, ServerCommandSource source, String target, String ref) {
+        var b = link.binding();
+        if (b == null || b.world() == null) return;
+        boolean local = b.id() != null && b.choice().target().equals(target);
+        var player = source.getPlayer();
+        String caller = player == null ? "minebackup:console" : "minebackup:player:" + player.getUuid();
+        Consumer<Text> privateReply = message -> {
+            if (player == null || source.getServer().getPlayerManager().getPlayer(player.getUuid()) == player)
+                source.sendFeedback(() -> message, false);
+        };
+        remember(id, newChat(id, b, target, ref, caller, OperationPresentation.defaults(),
+                local ? null : privateReply, source.getServer()));
+    }
+
+    private OperationChat newChat(UUID id, InteropClient.Binding b, String target, String ref, String caller,
+            OperationPresentation presentation, Consumer<Text> recipient, MinecraftServer owner) {
+        boolean local = b.id() != null && b.choice().target().equals(target);
+        Text world = local ? Text.literal(currentWorldName) : link.status().choices().stream()
+                .filter(choice -> choice.endpoint().sameProcess(b.endpoint()) && choice.target().equals(target))
+                .findFirst().<Text>map(choice -> Text.literal(choice.label()))
+                .orElseGet(() -> Text.translatable("minebackup.message.target_ref", target));
+        return new OperationChat(id, b, target, world, ref, presentation, caller, feedback, (message, attention) -> {
+            Exit pending = exit;
+            if (attention && !dedicatedServer && !operationsAvailable && pending != null && pending.operation.equals(id)) {
+                ClientHooks.showRestoreNotice(message, () -> exit == pending && !operationsAvailable);
+                return;
+            }
+            owner.execute(() -> {
+                var current = link.binding();
+                if (server != owner || !operationsAvailable || !link.isCurrentWorld(b.world())
+                        || current != null && !current.endpoint().domain().equals(b.endpoint().domain())) return;
+                if (recipient == null) feedback.broadcastOnServer(owner, message);
+                else recipient.accept(message);
+            });
+        });
+    }
+
+    private OperationChat remember(UUID id, OperationChat chat) {
+        synchronized (chats) {
+            var previous = chats.get(id);
+            if (previous != null) return previous;
+            if (chats.size() >= 2048) chats.pollFirstEntry();
+            chats.put(id, chat);
+            return chat;
+        }
+    }
+
+    private OperationChat chatForUnconfirmed(UUID id) {
+        synchronized (chats) {
+            var chat = chats.get(id);
+            if (chat != null) return chat;
+        }
+        var b = link.binding();
+        if (b == null || operations.activeSnapshot().filter(h -> h.requestId().equals(id)).isEmpty()) return null;
+        return chatFor(id, b, b.choice().target(), false);
+    }
+
+    private OperationChat chatFor(UUID id, InteropClient.Binding b, String target, boolean bulk) {
+        synchronized (chats) {
+            var existing = chats.get(id);
+            if (existing != null) return existing;
+        }
+        MinecraftServer owner = server;
+        if (owner == null || b == null || !operationsAvailable || !bulk && !target.equals(b.choice().target())) return null;
+        synchronized (operations) {
+            var local = operations.activeSnapshot().filter(h -> h.requestId().equals(id));
+            return remember(id, newChat(id, b, target, operations.requestedBackup(id),
+                    local.map(h -> h.callerId()).orElse(""),
+                    local.isPresent() ? operations.activePresentation() : OperationPresentation.defaults(), null, owner));
+        }
+    }
+
+    private void onSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
+        if (origin != null && InteropSnapshot.changesWorld(s.kind())) {
+            synchronized (operations) {
+                if (s.state().equals("finished") && !s.recoveryPending()) {
+                    observedRestores.remove(s.operation());
+                } else if (observedRestores.add(s.operation())) {
+                    observedRestoreGeneration++;
+                }
+            }
+        }
+        try {
+            presentSnapshot(s, origin);
+        } catch (RuntimeException failure) {
+            MineBackup.LOGGER.warn("Could not display operation {}", s.operation(), failure);
+        }
+        cloud.observe(s);
+        knotLink.observed(s);
+        operations.observe(s);
+    }
+
+    private void presentSnapshot(InteropSnapshot s, InteropClient.Binding origin) {
+        if (origin != null && Set.of("backup", "restore", "backupAll", "checkout").contains(s.kind())) {
+            var chat = chatFor(s.operation(), origin, s.target(), s.kind().equals("backupAll"));
+            if (chat != null) {
+                boolean announce = false;
+                if (chat.manual && chat.optional()) {
+                    synchronized (chats) { announce = announcedConnections.add(chat.binding.endpoint().instance()); }
+                }
+                if (announce) {
+                    var choice = chat.binding.choice();
+                    String software = choice.endpoint().product().equals("minebackup") ? "MineBackup" : "FolderRewind";
+                    if (!choice.appVersion().isBlank()) software += " " + choice.appVersion();
+                    chat.progress(Text.translatable("minebackup.message.handshake.success", software));
+                }
+                if (s.kind().equals("restore")) chat.pinBackup(operations.requestedBackup(s.operation()));
+                if (operations.invalidProtectionReceipt(s)) chat.invalidProtection();
+                else chat.observe(s, ref -> link.backupName(chat.binding, chat.target, ref));
+            }
+        }
+    }
+
+    private CompletionStage<Ack> gameStep(
+            InteropClient.Binding b, InteropSnapshot snap, long deadline, BooleanSupplier live) {
+        var answer = new CompletableFuture<Ack>();
+        var step = snap.step();
+        if (snap.kind().equals("checkout") && step.kind().equals("saveAndExit")
+                && operations.activeSnapshot().filter(op -> op.requestId().equals(snap.operation())
+                        && op.type() == com.leafuke.minebackup.api.v2.OperationType.BRANCH_CHECKOUT).isEmpty()) {
+            return CompletableFuture.completedFuture(Ack.of("abandoned"));
+        }
+        if (step.kind().equals("open")) {
+            Exit pending = exit;
+            if (pending == null
+                    || !pending.operation.equals(snap.operation())
+                    || !pending.stopped
+                    || server != null) {
+                answer.complete(Ack.of("abandoned"));
+                return answer;
+            }
+            pending.opening = true;
+            pending.startBefore = deadline;
+            ClientHooks.requestRejoin(
+                    pending.info,
+                    new RestoreUiMessages(
+                            restoreText(pending, MessageSlot.RESTORE_REJOIN, "minebackup.message.restore.rejoining"),
+                            "committed".equals(snap.disk())
+                                    ? restoreText(pending, MessageSlot.RESTORE_SUCCEEDED, "minebackup.message.restore.success_overlay")
+                                    : Text.translatable("minebackup.interop.original_opened"),
+                            reason -> pending.chat == null ? reason : feedback.resolve(pending.chat.presentation,
+                                    MessageSlot.RESTORE_FAILED, reason, pending.chat.world, pending.chat.backup(), reason)),
+                    () -> live.getAsBoolean() && exit == pending,
+                    (ok, reason) -> {
+                        boolean correct =
+                                ok
+                                        && server != null
+                                        && server.getSavePath(WorldSavePath.ROOT)
+                                                .toAbsolutePath()
+                                                .normalize()
+                                                .equals(pending.root);
+                        answer.complete(Ack.of(correct ? "opened" : "failed"));
+                    });
+            return answer;
+        }
+        MinecraftServer current = server;
+        if (current == null || !operationsAvailable) {
+            answer.complete(Ack.of("abandoned"));
+            return answer;
+        }
+        Runnable perform =
+                () -> {
+                    try {
+                        if (current != server
+                                || !operationsAvailable
+                                || !live.getAsBoolean()
+                                || System.nanoTime() >= deadline) {
+                            answer.complete(Ack.of("abandoned"));
+                            return;
+                        }
+                        switch (step.kind()) {
+                            case "saveAndFreeze" -> {
+                                var chat = chatFor(snap.operation(), b, snap.target(), snap.kind().equals("backupAll"));
+                                hotSave.begin(current, step.id(), deadline,
+                                        () -> current == server && operationsAvailable && live.getAsBoolean(), answer,
+                                        normal -> {
+                                            if (chat != null) chat.released(normal);
+                                        });
+                                answer.thenAccept(ack -> {
+                                    if (chat != null && ack.outcome().equals("frozen"))
+                                        chat.progress(Text.translatable("minebackup.broadcast.hot_backup.complete", chat.world));
+                                });
+                            }
+                            case "thaw" -> answer.complete(hotSave.thaw(current, step.releases()));
+                            case "saveAndExit" -> {
+                                if (exit != null
+                                        || hotSave.isActive(current)
+                                        || !LocalSaveCoordinator.save(current)) {
+                                    answer.complete(Ack.of("failed"));
+                                    return;
+                                }
+                                var lan = captureLanState(current);
+                                Path root =
+                                        current.getSavePath(WorldSavePath.ROOT)
+                                                .toAbsolutePath()
+                                                .normalize();
+                                Exit pending =
+                                        new Exit(
+                                                current,
+                                                snap.operation(),
+                                                root,
+                                                new RestoreSession.RejoinInfo(
+                                                        root.getFileName().toString(),
+                                                        lan.reopen(),
+                                                        lan.port()));
+                                pending.checkout = snap.kind().equals("checkout");
+                                pending.chat = chatFor(snap.operation(), b, snap.target(), false);
+                                if (!dedicatedServer) {
+                                    // Persist the local close fence before any player is
+                                    // disconnected or release is acknowledged.
+                                    sidecarWorker.execute(
+                                            () -> {
+                                                try {
+                                                    link.rememberExit(root, b, snap.operation());
+                                                } catch (Exception failure) {
+                                                    answer.complete(Ack.of("failed"));
+                                                    return;
+                                                }
+                                                current.execute(
+                                                        () -> {
+                                                            if (server != current
+                                                                    || !live.getAsBoolean()) {
+                                                                answer.complete(
+                                                                        Ack.of("abandoned"));
+                                                                return;
+                                                            }
+                                                            beginV3Release(
+                                                                    current, pending, root, answer,
+                                                                    live);
+                                                        });
+                                            });
+                                } else {
+                                    prepareV3Sidecar(current, b, snap, pending, answer, ()->live.getAsBoolean() && System.nanoTime()<deadline);
+                                }
+                            }
+                            default -> answer.complete(Ack.of("abandoned"));
+                        }
+                    } catch (RuntimeException error) {
+                        answer.completeExceptionally(error);
+                    }
+                };
+        try {
+            current.execute(perform);
+        } catch (RejectedExecutionException stopping) {
+            answer.complete(Ack.of("abandoned"));
+        }
+        return answer;
+    }
+
+    private Text restoreText(Exit pending, MessageSlot slot, String key) {
+        if (pending.checkout) key = switch (slot) {
+            case RESTORE_REJOIN -> "minebackup.checkout.rejoining";
+            case RESTORE_SUCCEEDED -> "minebackup.checkout.switched";
+            case RESTORE_KICK -> "minebackup.checkout.kick";
+            default -> key;
+        };
+        Text original = Text.translatable(key);
+        Text resolved = pending.chat == null ? original : pending.chat.resolve(slot, original);
+        // The LAN client recognizes this wrapper even when an addon supplies the visible text.
+        if (slot == MessageSlot.RESTORE_KICK && (pending.checkout || resolved != original))
+            return Text.translatableWithFallback("minebackup.message.restore.kick_custom", "%s", resolved);
+        return resolved;
+    }
+
+    private void beginV3Release(
+            MinecraftServer current,
+            Exit pending,
+            Path root,
+            CompletableFuture<Ack> answer,
+            BooleanSupplier live) {
+        exit = pending;
+        disconnectPlayers(current, restoreText(pending, MessageSlot.RESTORE_KICK, "minebackup.message.restore.kick"));
+        sidecarWorker.execute(
+                () -> {
+                    int stable = 0;
+                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+                    try {
+                        while (System.nanoTime() < end && live.getAsBoolean() && exit == pending) {
+                            stable =
+                                    pending.stopped && WorldReleaseProbe.isReleased(root)
+                                            ? stable + 1
+                                            : 0;
+                            if (stable >= 3) {
+                                answer.complete(Ack.of("released"));
+                                return;
+                            }
+                            Thread.sleep(100);
+                        }
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    answer.complete(Ack.of("failed"));
+                });
+    }
+
+    public ExitPermission openingPermission(Path root) {
+        var b = link.binding();
+        var pending = exit;
+        if (pending == null
+                || !pending.opening
+                || b == null
+                || !pending.root.equals(root.toAbsolutePath().normalize())) return null;
+        return new ExitPermission(pending.operation, b.endpoint().domain(), pending.startBefore, b.endpoint().location());
+    }
+
+    public record ExitPermission(UUID operation, UUID domain, long startBefore, com.leafuke.minebackup.interop.InteropFiles.Location location) {}
+
+    private void prepareV3Sidecar(
+            MinecraftServer current,
+            InteropClient.Binding binding,
+            InteropSnapshot snap,
+            Exit pending,
+            CompletableFuture<Ack> answer,
+            BooleanSupplier live) {
+        var config = Config.get().dedicatedRestore();
+        Path cwd = Path.of("").toAbsolutePath();
+        var available = dedicatedRestore.availability(config, cwd);
+        if (!available.available()) {
+            answer.complete(Ack.of("failed"));
+            return;
+        }
+        sidecarWorker.execute(
+                () -> {
+                    try {
+                        var handoff =
+                                dedicatedRestore.startInterop(
+                                        config,
+                                        cwd,
+                                        pending.root,
+                                        available.resolution().command(),
+                                        binding,
+                                        snap,
+                                        () ->
+                                                server == current
+                                                        && live.getAsBoolean()
+                                                        && operationsAvailable);
+                        if(server!=current || !live.getAsBoolean() || !operationsAvailable || !handoff.commit()){
+                            handoff.abandon();answer.complete(Ack.of("abandoned"));return;
+                        }
+                        current.execute(
+                                () -> {
+                                    if (server != current
+                                            || !live.getAsBoolean()
+                                            || !operationsAvailable
+                                            || !handoff.child().isAlive()) {
+                                        handoff.abandon();
+                                        answer.complete(Ack.of("abandoned"));
+                                        return;
+                                    }
+                                    exit = pending;
+                                    disconnectPlayers(
+                                            current,
+                                            restoreText(pending, MessageSlot.RESTORE_KICK, "minebackup.message.restore.kick"));
+                                    if (operations
+                                            .activeSnapshot()
+                                            .filter(s -> s.requestId().equals(snap.operation()))
+                                            .isPresent()) operations.completeDedicatedHandoff();
+                                    operationsAvailable = false;
+                                    current.stop(false);
+                                    // released is owned by the committed child after parent JVM
+                                    // exit.
+                                });
+                    } catch (Exception failure) {
+                        answer.complete(Ack.of("failed"));
+                    }
+                });
+    }
+
+    private static LanState captureLanState(MinecraftServer server) {
+        Config.HostReopen config = Config.get().hostReopen();
+        if (!config.enabled() || !server.isRemote() || server.getServerPort() <= 0) {
+            return new LanState(false, -1);
+        }
+        return new LanState(true, server.getServerPort());
+    }
+
+    private static void disconnectPlayers(MinecraftServer server, Text message) {
+        ServerPlayerEntity[] players = server.getPlayerManager().getPlayerList().toArray(ServerPlayerEntity[]::new);
+        for (ServerPlayerEntity player : players) {
+            if (!isSingleplayerHost(server, player)) {
+                disconnectPlayer(player, message);
+            }
+        }
+        for (ServerPlayerEntity player : players) {
+            if (isSingleplayerHost(server, player)) {
+                disconnectPlayer(player, message);
+            }
+        }
+    }
+
+    private static void disconnectPlayer(ServerPlayerEntity player, Text message) {
+        try {
+            player.networkHandler.disconnect(message);
+        } catch (RuntimeException exception) {
+            MineBackup.LOGGER.warn(
+                    "Failed to disconnect player '{}' for restore",
+                    player.getGameProfile().getName(),
+                    exception);
+        }
+    }
+
+    private static boolean isSingleplayerHost(MinecraftServer server, ServerPlayerEntity player) {
+        GameProfile owner = server.getHostProfile();
+        return owner != null && owner.getId().equals(player.getGameProfile().getId());
+    }
+
+    @Override
+    public void close() {
+        ClientHooks.clear();
+        operationsAvailable = false;
+        MinecraftServer current = server;
+        if (current != null) {
+            if (current.isOnThread()) {
+                hotSave.stop(current);
+            } else {
+                try {
+                    current.execute(() -> hotSave.stop(current));
+                } catch (RejectedExecutionException stopping) {
+                    // SERVER_STOPPING owns cleanup if the server has stopped accepting tasks.
+                }
+            }
+        }
+        automaticBackups.close();
+        cloud.close();
+        operations.close();
+        link.close();
+
+        sidecarWorker.shutdownNow();
+        coordinator.shutdownNow();
+    }
+
+    public WorldAutomationEdit editAutomation(ServerPlayerEntity player, WorldAutomationEdit base, Settings target) {
+        MinecraftServer current = server;
+        if (current == null || !current.isOnThread() || dedicatedServer || !operationsAvailable
+                || player == null || current.getPlayerManager().getPlayer(player.getUuid()) != player) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+        }
+        if (!CommandPermissions.canUsePlayer(current, player)) {
+            return WorldAutomationEdit.failed(WorldAutomationEdit.Status.FORBIDDEN);
+        }
+        synchronized (operations) {
+            if (exit != null || !observedRestores.isEmpty()
+                    || operations.activeSnapshot().filter(op -> op.type() == OperationType.RESTORE).isPresent()) {
+                return WorldAutomationEdit.failed(WorldAutomationEdit.Status.CONTEXT_CHANGED);
+            }
+            return automaticBackups.edit(base, target, operations.restoreGeneration() + observedRestoreGeneration);
+        }
+    }
+
+    private CurrentWorldOperationCoordinator.CountdownListener countdownListener() {
+        return new CurrentWorldOperationCoordinator.CountdownListener() {
+            @Override
+            public void onStarted(InternalRestoreHandle handle, int seconds) {
+                if (handle instanceof RestoreOperationHandle restore) restore.announcedCountdown = true;
+                var presentation = operations.activePresentation();
+                feedback.optional(
+                        presentation,
+                        MessageSlot.RESTORE_COUNTDOWN_STARTED,
+                        Text.translatable("minebackup.message.restore.countdown.started", seconds),
+                        seconds);
+                if (presentation.feedbackPolicy() != com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED
+                        && presentation.template(MessageSlot.RESTORE_COUNTDOWN_STARTED).isEmpty()) {
+                    announceRestoreBackup(handle);
+                }
+            }
+
+            @Override
+            public void onTick(InternalRestoreHandle handle, int seconds) {
+                MinecraftServer owner = server;
+                var presentation = operations.activePresentation();
+                if (owner == null || presentation.feedbackPolicy() == com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED) return;
+                var message = feedback.resolve(presentation, MessageSlot.RESTORE_COUNTDOWN_TICK,
+                        Text.translatable("minebackup.message.restore.countdown.tick", seconds), seconds);
+                var confirm = feedback.resolve(presentation, MessageSlot.RESTORE_CONFIRM,
+                        Text.translatable("minebackup.message.restore.countdown.confirm"));
+                var cancel = feedback.resolve(presentation, MessageSlot.RESTORE_CANCEL,
+                        Text.translatable("minebackup.message.restore.countdown.cancel"));
+                owner.execute(() -> OptionalFeedback.run("countdown", () -> {
+                    if (owner != server || handle.phase() != com.leafuke.minebackup.api.v2.OperationPhase.COUNTING_DOWN) return;
+                    var controls = message.copy().append(" ").append(actionLink(confirm, "/mb confirm"))
+                            .append(" ").append(actionLink(cancel, "/mb stop"));
+                    owner.sendMessage(message);
+                    for (var player : owner.getPlayerManager().getPlayerList()) {
+                        player.sendMessage(CommandPermissions.canUsePlayer(owner, player) ? controls : message, false);
+                    }
+                }));
+            }
+
+            @Override
+            public void onConfirmed(InternalRestoreHandle handle) {
+                // onSubmitted emits the single player-facing transition message.
+            }
+
+            @Override
+            public void onCancelled(InternalRestoreHandle handle) {
+                feedback.optional(
+                        handle instanceof RestoreOperationHandle restore ? restore.request().presentation()
+                                : com.leafuke.minebackup.api.v2.OperationPresentation.defaults(),
+                        MessageSlot.RESTORE_CANCEL,
+                        Text.translatable("minebackup.message.restore.countdown.cancelled"));
+            }
+
+            @Override
+            public void onSubmitted(InternalRestoreHandle handle) {
+                if (handle instanceof RestoreOperationHandle restore && restore.announcedCountdown
+                        && restore.request().presentation().feedbackPolicy() != com.leafuke.minebackup.api.v2.FeedbackPolicy.CALLER_MANAGED)
+                    feedback.broadcast(Text.translatable("minebackup.message.restore.countdown.submitting"));
+            }
+        };
+    }
+
+    private void announceRestoreBackup(InternalRestoreHandle handle) {
+        MinecraftServer owner = server;
+        var binding = link.binding();
+        String reference = operations.requestedBackup(handle.id());
+        if (owner == null || binding == null || reference.isBlank()) {
+            return;
+        }
+        link.backupName(binding, binding.choice().target(), reference).thenAccept(name ->
+                owner.execute(() -> OptionalFeedback.run("restore selection", () -> {
+                    if (owner != server || link.binding() != binding
+                            || handle.phase() != com.leafuke.minebackup.api.v2.OperationPhase.COUNTING_DOWN
+                            || operations.activeRestore().orElse(null) != handle) {
+                        return;
+                    }
+                    Text message = Text.translatableWithFallback(
+                            "minebackup.message.restore.countdown.backup", "Backup selected for restore: %s",
+                            Text.literal(name.isBlank() ? reference : name));
+                    owner.sendMessage(message);
+                    for (var player : owner.getPlayerManager().getPlayerList()) {
+                        if (CommandPermissions.canUsePlayer(owner, player)) {
+                            player.sendMessage(message, false);
+                        }
+                    }
+                })));
+    }
+
+    private static MutableText actionLink(String translationKey, String command) {
+        return actionLink(Text.translatable(translationKey), command);
+    }
+
+    private static MutableText actionLink(Text label, String command) {
+        return label.copy().styled(style -> style
+                .withClickEvent(TextEvents.runCommand(command))
+                .withHoverEvent(TextEvents.showText(
+                        label))
+                .withUnderline(true));
+    }
+
+    @Override void rememberLocal(OperationHandle<?> handle) {
+        var b = link.binding();
+        if (b != null && !handle.phase().isTerminal())
+            chatFor(handle.id(), b, b.choice().target(), false);
+    }
+
+    private OperationHandle<BackupResult> submitAutomatic(BackupRequest request) {
+        MinecraftServer owner = server;
+        String world = currentWorldName;
+        var handle = operations.backupCurrent(request);
+        rememberLocal(handle);
+        if (owner != null) handle.completion().thenAccept(result -> result.failure().ifPresent(failure -> {
+            if (failure.code() == OperationFailure.Code.BUSY) return;
+            owner.execute(() -> {
+                if (owner == server && operationsAvailable && !presented(handle.id())) {
+                    var detail = com.leafuke.minebackup.command.FailureMessages.detail(failure, handle.id().toString().substring(0, 8));
+                    feedback.broadcastOnServer(owner, Text.translatable("minebackup.broadcast.backup.notice", world, detail));
+                }
+            });
+        }));
+        return handle;
+    }
+
+    private void broadcastAutomationReminder() {
+        MinecraftServer current = server;
+        if (current == null) {
+            return;
+        }
+        current.execute(() -> OptionalFeedback.run("reminder", () -> {
+            if (server != current) {
+                return;
+            }
+            var players = current.getPlayerManager().getPlayerList();
+            if (players.isEmpty()) {
+                MineBackup.LOGGER.info(
+                        "Current-world backup reminder became due with no players online.");
+                return;
+            }
+            for (ServerPlayerEntity player : players) {
+                MutableText message = Text.translatable(
+                        "minebackup.message.auto.reminder");
+                if (CommandPermissions.canUsePlayer(current, player)) {
+                    message.append(Text.literal(" "));
+                    message.append(actionLink(
+                            "minebackup.message.auto.reminder.backup",
+                            "/mb backup"));
+                }
+                player.sendMessage(message, false);
+            }
+        }));
+    }
+
+    private void broadcast(Text message) {
+        feedback.broadcast(message);
+    }
+
+    private static ThreadFactory daemonThreadFactory() {
+        return task -> {
+            Thread thread = new Thread(task, "minebackup-restore-coordinator");
+            thread.setDaemon(true);
+            return thread;
+        };
+    }
+
+    private record LanState(boolean reopen, int port) {
+    }
+
+}

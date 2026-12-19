@@ -25,19 +25,6 @@ dependencies {
 	testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
 }
 
-// Compile the shared files against 26.4. Local files replace matching 26.3 paths.
-sourceSets.main {
-	[java, resources].each { sources ->
-		def sharedDir = layout.projectDirectory.dir("../Fabric-26.3/src/main/${sources.name}")
-		def localDir = layout.projectDirectory.dir("src/main/${sources.name}")
-		def sharedPath = sharedDir.asFile.toPath().normalize()
-		sources.srcDir sharedDir
-		sources.exclude { entry ->
-			entry.file.toPath().startsWith(sharedPath) && localDir.file(entry.path).asFile.isFile()
-		}
-	}
-}
-
 processResources {
 	def metadata = [version: project.version, minecraft_version: minecraft_version,
 	                loader_version: loader_version, fabric_api_version: fabric_api_version]
@@ -69,4 +56,5 @@ publishing {
 	}
 }
 
-apply from: '../../tests/shared-tests.gradle'
+ext.minebackupLayers = ['fabric-26.3+', 'fabric-26.2+', 'fabric-26', 'mc26', 'fabric-mojang', 'fabric', 'modern', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'

@@ -374,9 +374,9 @@ public final class Command {
 
     static int executeRestoreCurrent(CommandSourceStack source, String file, InteropClient.Binding expected) {
         warnAboutVoxy(source);
-        RestoreRequest request = file == null || file.isBlank()
-                ? RestoreRequest.latest(callerId(source))
-                : RestoreRequest.file(callerId(source), file);
+        var binding = expected == null ? MineBackup.knotLink().client().binding() : expected;
+        var request = BackupActions.restore(callerId(source), file, binding);
+        if (request.parameters().containsKey("allow_cloud_download")) expected = binding;
         OperationHandle<RestoreResult> handle = MineBackup.restoreSelected(request, expected);
         observeRestore(source, handle);
         return handle.phase() == OperationPhase.REJECTED ? 0 : 1;
@@ -494,7 +494,7 @@ public final class Command {
 
     static MutableComponent currentBackupLabel(CurrentBackupListModel.Row row) {
         var label = Component.empty()
-                .append(row.timeLabel().withStyle(row.text().timestamp().isPresent()
+                .append(BackupLabels.time(row).withStyle(row.text().timestamp().isPresent()
                         ? ChatFormatting.WHITE : ChatFormatting.GRAY));
         String comment = row.chatComment();
         if (!comment.isEmpty()) {

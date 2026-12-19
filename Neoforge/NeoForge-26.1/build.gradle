@@ -187,3 +187,6 @@ idea {
         downloadJavadoc = true
     }
 }
+
+ext.minebackupLayers = ['neoforge', 'mc26.1', 'mojang-settings', 'fml', 'mc26', 'mojang-gui', 'modern', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'

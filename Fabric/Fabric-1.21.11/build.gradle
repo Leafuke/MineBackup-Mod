@@ -82,3 +82,6 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+ext.minebackupLayers = ['fabric-gui', 'mojang-settings', 'fabric-mojang', 'mojang-gui', 'fabric', 'modern', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'

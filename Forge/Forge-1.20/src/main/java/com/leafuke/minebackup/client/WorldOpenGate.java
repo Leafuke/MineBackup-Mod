@@ -29,7 +29,7 @@ public final class WorldOpenGate {
                         return thread;
                     });
 
-    private record Opening(Path root, UUID fence, WorldAdmission.Reservation reservation, boolean legacy) {}
+    private record Opening(Path root, UUID fence, WorldAdmission.Reservation reservation) {}
 
     private static final AtomicReference<Opening> opening = new AtomicReference<>();
     private static boolean pending;
@@ -45,16 +45,12 @@ public final class WorldOpenGate {
         }
     }
 
-    public static boolean intercept(WorldOpenFlows flows, String levelId, Runnable onCancel) {
-        return intercept(levelId, onCancel, cancel -> ForgeWorldOpen.openModern(flows, levelId, cancel), false);
-    }
-
     public static boolean intercept(WorldOpenFlows flows, Screen parent, String levelId) {
         return intercept(levelId, () -> Minecraft.getInstance().setScreen(parent),
-                cancel -> ForgeWorldOpen.openLegacy(flows, parent, levelId, cancel), true);
+                cancel -> ForgeWorldOpen.open(flows, parent, levelId, cancel));
     }
 
-    private static boolean intercept(String levelId, Runnable onCancel, Consumer<Runnable> open, boolean legacy) {
+    private static boolean intercept(String levelId, Runnable onCancel, Consumer<Runnable> open) {
         if (Boolean.TRUE.equals(INSIDE.get())) return false;
         Minecraft mc = Minecraft.getInstance();
         if (pending || opening.get() != null) return true;
@@ -77,10 +73,10 @@ public final class WorldOpenGate {
                             try {
                                 if (permit != null)
                                     return new Opening(root, permit.operation(),
-                                            WorldAdmission.enter(root, permit.operation(), permit.domain(), permit.location()), legacy);
+                                            WorldAdmission.enter(root, permit.operation(), permit.domain(), permit.location()));
                                 var fence = MineBackup.knotLink().client().checkManualOpen(root);
                                 return new Opening(root, fence.operation(),
-                                        WorldAdmission.enter(root, null, null, fence.location()), legacy);
+                                        WorldAdmission.enter(root, null, null, fence.location()));
                             } catch (Exception e) {
                                 throw new CompletionException(e);
                             }
@@ -112,10 +108,8 @@ public final class WorldOpenGate {
                                             opening.set(gate);
                                             INSIDE.set(true);
                                             try {
-                                                if (legacy) {
-                                                    mc.setScreen(new GenericDirtMessageScreen(
-                                                            Component.translatable("selectWorld.resource_load")));
-                                                }
+                                                mc.setScreen(new GenericDirtMessageScreen(
+                                                    Component.translatable("selectWorld.resource_load")));
                                                 open.accept(() -> {
                                                     if (abandon(gate)) onCancel.run();
                                                 });
@@ -131,8 +125,8 @@ public final class WorldOpenGate {
 
     static void tick(Minecraft client) {
         Opening active = opening.get();
-        // Some legacy failure paths display their own page instead of the supplied fallback.
-        if (active != null && active.legacy() && client.getSingleplayerServer() == null
+        // Some failure paths display their own page instead of the supplied fallback.
+        if (active != null && client.getSingleplayerServer() == null
                 && (client.screen instanceof TitleScreen || client.screen instanceof SymlinkWarningScreen)) {
             abandon(active);
         }

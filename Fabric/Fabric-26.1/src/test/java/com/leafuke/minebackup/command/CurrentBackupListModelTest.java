@@ -117,7 +117,7 @@ class CurrentBackupListModelTest {
         var row = CurrentBackupListModel.rows(List.of(entry), zone).getFirst();
         assertEquals("2026-12-01 13:34:14", row.text().timestamp().orElseThrow());
         assertEquals("", row.text().comment());
-        assertEquals("2026-12-01 13:34:14", row.title().getString());
+        assertEquals("2026-12-01 13:34:14", BackupLabels.title(row).getString());
 
         var result = new BackupCatalogDetailsResult(BackupCatalogResult.Outcome.SUCCESS, List.of(entry), Optional.empty());
         for (String filter : List.of("13:34", "old text")) {

@@ -83,3 +83,6 @@ publishing {
 		// retrieving dependencies.
 	}
 }
+
+ext.minebackupLayers = ['fabric-yarn', 'legacy', 'fabric']
+apply from: '../../gradle/shared-sources.gradle'

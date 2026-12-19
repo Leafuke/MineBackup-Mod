@@ -11,17 +11,11 @@ import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.time.format.FormatStyle;
 import java.util.Locale;
 
 final class AutomationScreen extends EditorScreen {
-    private WorldAutomationEdit base;
-    private Mode mode = Mode.OFF;
-    private String minutes = "30";
+    private final AutomationDraft draft = new AutomationDraft();
     private boolean initialRead = true;
-    private boolean stale;
 
     AutomationScreen(Screen parent) { super(parent, "automation"); }
 
@@ -35,13 +29,7 @@ final class AutomationScreen extends EditorScreen {
 
     private void read() {
         onServer(player -> MineBackup.editAutomation(player, null, null), state -> {
-            if (state.status() == WorldAutomationEdit.Status.OK) {
-                base = state;
-                stale = false;
-                mode = state.settings().mode();
-                minutes = mode == Mode.OFF ? "30" : Integer.toString(state.settings().intervalMinutes());
-            } else {
-                stale = true;
+            if (!draft.accept(state)) {
                 notice = tr(state.status().name().toLowerCase(Locale.ROOT));
             }
             rebuildWidgets();
@@ -57,61 +45,47 @@ final class AutomationScreen extends EditorScreen {
     }
 
     @Override void addFields() {
-        if (base == null) return;
-        label(tr("world", base.world().displayName()));
-        Component next = base.nextRun().<Component>map(time -> Component.literal(
-                DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT)
-                        .withZone(ZoneId.systemDefault()).format(time)))
+        if (draft.base == null) return;
+        label(tr("world", draft.base.world().displayName()));
+        Component next = draft.nextRun().<Component>map(Component::literal)
                 .orElseGet(() -> tr("none"));
         label(tr("next", next));
-        Button modeButton = Button.builder(tr("value." + mode.name()), b -> {
-            Mode[] modes = Mode.values();
-            mode = modes[(mode.ordinal() + 1) % modes.length];
+        Button modeButton = Button.builder(tr("value." + draft.mode.name()), b -> {
+            draft.cycle();
             rebuildWidgets();
         }).width(valueWidth()).createNarration(text -> tr("pair", tr("mode"), text.get()).copy()).build();
-        modeButton.active = !busy() && !stale;
+        modeButton.active = !busy() && !draft.stale;
         option(tr("mode"), modeButton);
-        if (mode == Mode.REMIND) label(tr("remind_only"));
+        if (draft.mode == Mode.REMIND) label(tr("remind_only"));
         Component title = tr("range", tr("minutes"), 1, Config.MAX_AUTO_BACKUP_INTERVAL_MINUTES);
         EditBox interval = new EditBox(font, 0, 0, valueWidth(), 20, title);
-        interval.setValue(minutes);
-        interval.active = !busy() && !stale && mode != Mode.OFF;
+        interval.setValue(draft.minutes);
+        interval.active = !busy() && !draft.stale && draft.mode != Mode.OFF;
         interval.setEditable(interval.active);
         option(title, interval);
-        interval.setTextColor(target() == null ? 0xffff7777 : 0xffeeeeee);
+        interval.setTextColor(draft.target() == null ? 0xffff7777 : 0xffeeeeee);
         interval.setResponder(raw -> {
-            minutes = raw;
-            interval.setTextColor(target() == null ? 0xffff7777 : 0xffeeeeee);
+            draft.minutes = raw;
+            interval.setTextColor(draft.target() == null ? 0xffff7777 : 0xffeeeeee);
             updateSave();
         });
     }
 
-    private Settings target() {
-        if (mode == Mode.OFF) return Settings.off();
-        try {
-            int n = Integer.parseInt(minutes.strip());
-            return n >= 1 && n <= Config.MAX_AUTO_BACKUP_INTERVAL_MINUTES ? new Settings(mode, n) : null;
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    @Override boolean dirty() { return base != null && !base.settings().equals(target()); }
-    @Override boolean canSave() { return base != null && !stale && target() != null; }
-    @Override boolean defaultsAvailable() { return base != null && !stale; }
+    @Override boolean dirty() { return draft.dirty(); }
+    @Override boolean canSave() { return draft.canSave(); }
+    @Override boolean defaultsAvailable() { return draft.base != null && !draft.stale; }
     @Override void defaults() {
-        mode = Mode.OFF;
-        minutes = "30";
+        draft.reset();
         rebuildWidgets();
     }
 
     @Override void save() {
         if (!canSave() || busy() || !current()) return;
-        Settings desired = target();
-        onServer(player -> MineBackup.editAutomation(player, base, desired), state -> {
+        Settings desired = draft.target();
+        onServer(player -> MineBackup.editAutomation(player, draft.base, desired), state -> {
             if (state.status() == WorldAutomationEdit.Status.OK) minecraft.setScreen(parent);
             else {
-                stale = state.status() != WorldAutomationEdit.Status.IO_FAILED;
+                draft.stale = state.status() != WorldAutomationEdit.Status.IO_FAILED;
                 notice = tr(state.status().name().toLowerCase(Locale.ROOT));
                 rebuildWidgets();
             }

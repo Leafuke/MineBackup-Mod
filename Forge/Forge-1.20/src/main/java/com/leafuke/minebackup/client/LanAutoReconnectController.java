@@ -120,22 +120,6 @@ public final class LanAutoReconnectController {
         active.attempted();
     }
 
-    private static ServerData newLanServer(String name, String address) throws ReflectiveOperationException {
-        try {
-            return ServerData.class.getConstructor(String.class, String.class, boolean.class)
-                    .newInstance(name, address, true);
-        } catch (NoSuchMethodException legacyConstructorRemoved) {
-            Class<?> type = Class.forName(ServerData.class.getName() + "$Type");
-            for (Object value : type.getEnumConstants()) {
-                if (((Enum<?>) value).name().equals("LAN")) {
-                    return ServerData.class.getConstructor(String.class, String.class, type)
-                            .newInstance(name, address, value);
-                }
-            }
-            throw legacyConstructorRemoved;
-        }
-    }
-
     private static boolean attemptReconnect(Minecraft client, int attempt) {
         if (lastLanServer == null || lastLanAddress == null || !ServerAddress.isValidAddress(lastLanAddress)) {
             MineBackup.LOGGER.warn("LAN reconnect target is invalid.");
@@ -143,12 +127,12 @@ public final class LanAutoReconnectController {
         }
         try {
             ServerAddress address = ServerAddress.parseString(lastLanAddress);
-            ServerData target = newLanServer(lastLanServer.name, lastLanAddress);
+            ServerData target = new ServerData(lastLanServer.name, lastLanAddress, true);
             target.copyFrom(lastLanServer);
             MineBackup.LOGGER.info("LAN reconnect attempt {} to {}", attempt, lastLanAddress);
             ConnectScreen.startConnecting(client.screen, client, address, target, false);
             return true;
-        } catch (ReflectiveOperationException | RuntimeException exception) {
+        } catch (RuntimeException exception) {
             MineBackup.LOGGER.warn("Failed to start LAN reconnect", exception);
             return false;
         }

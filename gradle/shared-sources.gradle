@@ -1,0 +1,18 @@
+// Each build lists its adapters, most specific first. No version project imports another.
+def roots = project.minebackupLayers.collect { file("../../platform/$it/src/main") }
+def local = file("src/main")
+def core = file("../../common/src/main")
+sourceSets.main {
+    [java, resources].each { sources ->
+        def kind = sources.name
+        def dirs = ([local] + roots).collect { new File(it, kind) }
+        sources.srcDir new File(core, kind)
+        dirs.tail().each { sources.srcDir it }
+        sources.exclude { file ->
+            if (file.directory) return false
+            int index = dirs.findIndexOf { file.file.toPath().startsWith(it.toPath()) }
+            return index > 0 && dirs.take(index).any { new File(it, file.path).isFile() }
+        }
+    }
+}
+apply from: file('../../tests/shared-tests.gradle')

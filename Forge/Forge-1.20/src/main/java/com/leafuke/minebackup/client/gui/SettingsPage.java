@@ -142,19 +142,10 @@ public abstract class SettingsPage extends Screen {
             return true;
         }
 
-        public boolean mouseScrolled(double x, double y, double vertical) {
+        @Override public boolean mouseScrolled(double x, double y, double vertical) {
             if (!isMouseOver(x, y) || maxOffset() == 0 || vertical == 0.0) return false;
             scroll(offset - (int) Math.round(vertical * 24));
             return true;
-        }
-
-        public boolean mouseScrolled(double x, double y, double horizontal, double vertical) {
-            return mouseScrolled(x, y, vertical);
-        }
-
-        // The 1.20.2+ wheel signature is absent from the minimum ForgeGradle mappings.
-        public boolean m_6050_(double x, double y, double horizontal, double vertical) {
-            return mouseScrolled(x, y, vertical);
         }
 
         @Override public void setFocused(GuiEventListener listener) {

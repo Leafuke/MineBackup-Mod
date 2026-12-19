@@ -101,6 +101,8 @@ public final class FailureMessages {
         return switch (key) {
             case "cloud_unavailable" -> BackupBrowser.tr("unavailable");
             case "cloud_operation_failed" -> BackupBrowser.tr("operation_failed");
+            case "restore_cloud_download_failed", "restore_verification_failed" ->
+                    Component.translatable("minebackup.interop." + key);
             case "history_conflict" -> BackupBrowser.tr("history_conflict");
             case "stale_branch", "branch_direct_source_required", "branch_workspace_unavailable",
                     "branch_mapping_required", "branch_unavailable", "working_state_conflict", "prepare_required" ->

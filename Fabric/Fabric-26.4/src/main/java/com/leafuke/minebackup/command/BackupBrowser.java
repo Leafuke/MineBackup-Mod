@@ -134,14 +134,14 @@ final class BackupBrowser {
         for (var row : page.rows()) {
             var entry = entries.get(row.backup().backupId());
             message.append("\n\n");
-            if (entry.ready()) {
-                if (!menu.uploadOnly && can(menu, CommandCapability.RESTORE))
-                    message.append(menu.button(Component.translatable("minebackup.message.list_current_backups.restore"),
-                            CommandCapability.RESTORE, () -> restore(menu, entry)).withStyle(style -> style.withHoverEvent(new HoverEvent.ShowText(Component.literal(row.fileName()))))).append("  ");
-                if (can(menu, CommandCapability.CLOUD_UPLOAD) && CloudCommands.available(menu.binding, "cloudUpload"))
-                    message.append(menu.button(tr("upload"), CommandCapability.CLOUD_UPLOAD,
-                            () -> CloudCommands.submit(menu.source, entry.reference(), menu.binding))).append("  ");
-            } else message.append(tr("nonlocal").withStyle(ChatFormatting.GRAY)).append("  ");
+            if (!menu.uploadOnly && BackupActions.selectable(entry, CommandCapability.RESTORE) && can(menu, CommandCapability.RESTORE))
+                message.append(menu.button(Component.translatable("minebackup.message.list_current_backups.restore"),
+                        CommandCapability.RESTORE, () -> restore(menu, entry)).withStyle(style -> style.withHoverEvent(new HoverEvent.ShowText(Component.literal(row.fileName()))))).append("  ");
+            if (entry.ready() && can(menu, CommandCapability.CLOUD_UPLOAD) && CloudCommands.available(menu.binding, "cloudUpload"))
+                message.append(menu.button(tr("upload"), CommandCapability.CLOUD_UPLOAD,
+                        () -> CloudCommands.submit(menu.source, entry.reference(), menu.binding))).append("  ");
+            if (entry.cloudRestorable()) message.append(tr("restore_download").withStyle(ChatFormatting.GRAY)).append("  ");
+            else if (!entry.ready()) message.append(tr("nonlocal").withStyle(ChatFormatting.GRAY)).append("  ");
             message.append(Command.currentBackupLabel(row).withStyle(style -> style.withHoverEvent(new HoverEvent.ShowText(Component.literal(row.fileName())))));
         }
         if (page.totalPages() > 1) {

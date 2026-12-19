@@ -8,8 +8,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "Fabric/Fabric-26.1"
-SHARED_SOURCES = {ROOT / "Fabric/Fabric-26.4": ROOT / "Fabric/Fabric-26.3"}
+BASELINE = ROOT / "common"
 PACKAGE = Path("src/main/java/com/leafuke/minebackup")
 LANG = Path("src/main/resources/assets/minebackup/lang")
 KEY = "automation.joinStatusNotification.mode"
@@ -17,11 +16,10 @@ PREFIX = "minebackup.message.auto.welcome."
 
 
 def source_path(project, relative):
-    path = project / relative
-    shared_project = SHARED_SOURCES.get(project)
-    if shared_project is not None and not path.is_file():
-        return shared_project / relative
-    return path
+    local = project / relative
+    if project != BASELINE and local.exists():
+        raise ValueError(f"unexpected duplicate of shared source: {local}")
+    return BASELINE / relative
 
 
 def config_contract(project):
@@ -72,6 +70,8 @@ def main():
     for relative in projects:
         project = ROOT / relative
         try:
+            if "gradle/shared-sources.gradle" not in (project / "build.gradle").read_text(encoding="utf-8"):
+                raise ValueError("missing shared source sets")
             if config_contract(project) != expected_config:
                 raise ValueError("notification enum/parser or default differs from baseline")
             en = language_contract(project, "en_us")

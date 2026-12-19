@@ -90,4 +90,5 @@ publishing {
 	}
 }
 
-apply from: '../../tests/shared-tests.gradle'
+ext.minebackupLayers = ['fabric-gui', 'fabric-26.1-2', 'mc26.1', 'mojang-settings', 'fabric-26', 'mc26', 'fabric-mojang', 'mojang-gui', 'fabric', 'modern', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'

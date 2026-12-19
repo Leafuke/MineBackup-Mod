@@ -209,4 +209,5 @@ idea {
     }
 }
 
-apply from: '../../tests/shared-tests.gradle'
+ext.minebackupLayers = ['neoforge-1.21', 'neoforge', 'legacy-mojang', 'fml', 'legacy', 'mojang-gui', 'mojang-21', 'mojang']
+apply from: '../../gradle/shared-sources.gradle'
