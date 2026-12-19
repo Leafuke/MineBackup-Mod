@@ -2,103 +2,45 @@ name: MineBackup reliability checks
 
 on:
   push:
-    paths:
-      - "Fabric/Fabric-1.21/**"
-      - "Fabric/Fabric-1.21.11/**"
-      - "Fabric/Fabric-26.1/**"
-      - "Fabric/Fabric-26.2/**"
-      - "Fabric/Fabric-26.3/**"
-      - "Fabric/Fabric-26.4/**"
-      - "Neoforge/NeoForge-1.21/**"
-      - "Neoforge/NeoForge-26.1/**"
-      - "Forge/Forge-1.20/**"
+    paths: &changes
+      - "Fabric/**"
+      - "Forge/**"
+      - "Neoforge/**"
+      - "common/**"
+      - "platform/**"
+      - "gradle/**"
       - "tests/**"
-      - ".github/workflows/fabric-26.1-check.yml"
-      - ".github/workflows/release-maintained-builds.yml"
-      - "scripts/check_join_notification_parity.py"
-      - "Fabric/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Neoforge/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Forge/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Fabric/**/src/main/resources/assets/minebackup/lang/**"
-      - "Neoforge/**/src/main/resources/assets/minebackup/lang/**"
-      - "Forge/**/src/main/resources/assets/minebackup/lang/**"
+      - "scripts/**"
+      - ".github/actions/**"
+      - ".github/workflows/**"
   pull_request:
-    paths:
-      - "Fabric/Fabric-1.21/**"
-      - "Fabric/Fabric-1.21.11/**"
-      - "Fabric/Fabric-26.1/**"
-      - "Fabric/Fabric-26.2/**"
-      - "Fabric/Fabric-26.3/**"
-      - "Fabric/Fabric-26.4/**"
-      - "Neoforge/NeoForge-1.21/**"
-      - "Neoforge/NeoForge-26.1/**"
-      - "Forge/Forge-1.20/**"
-      - "tests/**"
-      - ".github/workflows/fabric-26.1-check.yml"
-      - ".github/workflows/release-maintained-builds.yml"
-      - "scripts/check_join_notification_parity.py"
-      - "Fabric/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Neoforge/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Forge/**/src/main/java/com/leafuke/minebackup/config/Config.java"
-      - "Fabric/**/src/main/resources/assets/minebackup/lang/**"
-      - "Neoforge/**/src/main/resources/assets/minebackup/lang/**"
-      - "Forge/**/src/main/resources/assets/minebackup/lang/**"
+    paths: *changes
 
 permissions:
   contents: read
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: gradle/actions/wrapper-validation@v6
+      - run: python3 scripts/check_join_notification_parity.py
+      - run: python3 scripts/verify_release.py --preflight
+      - id: targets
+        run: echo "matrix=$(python3 scripts/verify_release.py --matrix)" >> "$GITHUB_OUTPUT"
   build:
+    needs: preflight
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - project: Fabric/Fabric-1.21
-            java: "21"
-          - project: Fabric/Fabric-1.21.11
-            java: "21"
-          - project: Fabric/Fabric-26.1
-            java: "25"
-          - project: Fabric/Fabric-26.2
-            java: "25"
-          - project: Fabric/Fabric-26.3
-            java: "25"
-          - project: Fabric/Fabric-26.4
-            java: "25"
-          - project: Neoforge/NeoForge-1.21
-            java: "21"
-          - project: Neoforge/NeoForge-26.1
-            java: "25"
-          - project: Forge/Forge-1.20
-            java: "17"
-    defaults:
-      run:
-        working-directory: ${{ matrix.project }}
-
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Validate Gradle wrapper
-        uses: gradle/actions/wrapper-validation@v6
-
-      - name: Set up Java ${{ matrix.java }}
-        uses: actions/setup-java@v6
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/verify
         with:
-          distribution: temurin
-          java-version: ${{ matrix.java }}
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-
-      - name: Make wrapper executable
-        run: chmod +x gradlew
-
-      - name: Clean build
-        run: ./gradlew clean build --warning-mode all
-
-      - name: Check join notifications for each maintained target
-        run: python3 ../../scripts/check_join_notification_parity.py
+          target: ${{ matrix.id }}
+          java: ${{ matrix.java }}
+          project: ${{ matrix.project_dir }}

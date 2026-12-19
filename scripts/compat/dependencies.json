@@ -1,0 +1,286 @@
+{
+  "1.20.1.jar": {
+    "sha256": "56b71336d2b4fdffd197f56595b0da93e32a946f78f382a299b8f4b92758bb0f",
+    "url": "https://piston-data.mojang.com/v1/objects/0c3ec587af28e5a785c0b4a7b8a30f9a8f78f838/client.jar"
+  },
+  "1.20.1.mappings": {
+    "sha256": "67bfc33ef0c7103f002d6ac134f8eddd3d67e2ce45d266e83816d1a2e2c9b01d",
+    "url": "https://piston-data.mojang.com/v1/objects/6c48521eed01fe2e8ecdadbd5ae348415f3c47da/client.txt"
+  },
+  "1.20.1.mcp.zip": {
+    "sha256": "f46d1050d8bed9046886b90a0d2fb80b4c6b5120fc35d32e5d37498dbe0a6d2a",
+    "url": "https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_config/1.20.1/mcp_config-1.20.1.zip"
+  },
+  "1.20.jar": {
+    "sha256": "5ac9ead135746f5f27048f2e01d8d5bdc2dabc4d91422f73ef2435f4c3d24aff",
+    "url": "https://piston-data.mojang.com/v1/objects/e575a48efda46cf88111ba05b624ef90c520eef1/client.jar"
+  },
+  "1.20.mappings": {
+    "sha256": "fdd921d6bcc7657850f78514d36bb57af0b8a340786d12c46ec18d9c46c039de",
+    "url": "https://piston-data.mojang.com/v1/objects/a4cd9a97400f7ecfe4dba23e427549ebc5815d66/client.txt"
+  },
+  "1.20.mcp.zip": {
+    "sha256": "e96f9123bfe7676ca6f1917d81ef48ff94317397f19cf648fe369997c25ee7ba",
+    "url": "https://maven.minecraftforge.net/de/oceanlabs/mcp/mcp_config/1.20/mcp_config-1.20.zip"
+  },
+  "1.21.1.inter.jar": {
+    "sha256": "e8bd6a4c39e235ee2dc73063558610775c72a2572fa0c6b32915b149074012a6",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.1/intermediary-1.21.1-v2.jar"
+  },
+  "1.21.1.jar": {
+    "sha256": "499f6897d1837516680f3114072d8106e11c9adcd933fe5cf051b551089b0c99",
+    "url": "https://piston-data.mojang.com/v1/objects/30c73b1c5da787909b2f73340419fdf13b9def88/client.jar"
+  },
+  "1.21.1.mappings": {
+    "sha256": "140c47931cccc8fc9e4c22d7603e2d714d1a953a146f51ea7397d95c955536ec",
+    "url": "https://piston-data.mojang.com/v1/objects/2244b6f072256667bcd9a73df124d6c58de77992/client.txt"
+  },
+  "1.21.11.inter.jar": {
+    "sha256": "f45b9530d0becae596fd48743e3ee1733cc2cdc69128cdb7d8d3571de163ab87",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.11/intermediary-1.21.11-v2.jar"
+  },
+  "1.21.11.jar": {
+    "sha256": "1473c9489ac50fda3c435049a76a70d61a10b8610db27f5ba9d8756b686cd3bd",
+    "url": "https://piston-data.mojang.com/v1/objects/ba2df812c2d12e0219c489c4cd9a5e1f0760f5bd/client.jar"
+  },
+  "1.21.2.inter.jar": {
+    "sha256": "36969d35833530fca85a48fc33bb29c4f10f80efd635a4e3d8f5b2df40e38c6f",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.2/intermediary-1.21.2-v2.jar"
+  },
+  "1.21.2.jar": {
+    "sha256": "613091da0f62426ae8dcf9afb30eb639485f493b81cda3a2b96b1fb8a6b9976c",
+    "url": "https://piston-data.mojang.com/v1/objects/c7ac2d0d86f4ca416cab9064ff8a281852ad0c7b/client.jar"
+  },
+  "1.21.2.mappings": {
+    "sha256": "e37560e4889168916a73dbc4922c563002eff70fbecfe1cf5c50a7b222f451b2",
+    "url": "https://piston-data.mojang.com/v1/objects/ce0ed2eb99175df9ec5166324e3fdd1f87cee827/client.txt"
+  },
+  "1.21.3.inter.jar": {
+    "sha256": "8b38ede7155762250cb41b4a10ddb75fb0d450cb299abbde70987c8c4f503890",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.3/intermediary-1.21.3-v2.jar"
+  },
+  "1.21.3.jar": {
+    "sha256": "25190c556bc56d11070638ccab3b3c6efd76bb9684c92a2680a4de01c3c7138b",
+    "url": "https://piston-data.mojang.com/v1/objects/6f67d19b4467240639cb2c368ffd4b94ba889705/client.jar"
+  },
+  "1.21.3.mappings": {
+    "sha256": "e92a9cb01c233075b51a6233d0c22f56dcda3fcab46438d3f7a1781d104dcd41",
+    "url": "https://piston-data.mojang.com/v1/objects/42c2292dfc21de314dee5205760332c807cad411/client.txt"
+  },
+  "1.21.4.inter.jar": {
+    "sha256": "2ca8d753e5338f78a44379567b391978ec694c08f681880f81ce76999da8ef51",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.4/intermediary-1.21.4-v2.jar"
+  },
+  "1.21.4.jar": {
+    "sha256": "c17c450c6e72cc51297daa57ce38f800aa01cf022b743daa21a0512d326d894e",
+    "url": "https://piston-data.mojang.com/v1/objects/a7e5a6024bfd3cd614625aa05629adf760020304/client.jar"
+  },
+  "1.21.4.mappings": {
+    "sha256": "48b502ccc5e855b49da8aa9c0c0d7c565bec54c9f5da3a3664528aff7b9fdf23",
+    "url": "https://piston-data.mojang.com/v1/objects/0cf2a0b7f056da1a5a5dd99fc6dc752f33987150/client.txt"
+  },
+  "1.21.5.inter.jar": {
+    "sha256": "20827c1b85fe6ccee6ee25ac0b3c42d28813697d60eb51faa850190ff4450764",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.5/intermediary-1.21.5-v2.jar"
+  },
+  "1.21.5.jar": {
+    "sha256": "522672ad20b460c02c2e39b6c5035ef6a849af28eb11ab2ac7eb293d395a8c11",
+    "url": "https://piston-data.mojang.com/v1/objects/b88808bbb3da8d9f453694b5d8f74a3396f1a533/client.jar"
+  },
+  "1.21.5.mappings": {
+    "sha256": "3907657ade3e61bc8cffb4ca0a1bcba15f57986be4e613900947119364a206e5",
+    "url": "https://piston-data.mojang.com/v1/objects/57669731d542f98646772e91a0d68628f9827a5c/client.txt"
+  },
+  "1.21.6.inter.jar": {
+    "sha256": "a5f6839bac61b7aa67acd6a33b955efcce2b2dafd3612088a1644a515ab67e79",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.6/intermediary-1.21.6-v2.jar"
+  },
+  "1.21.6.jar": {
+    "sha256": "9592df8587d6d3ec0334c873ad432dc76006d6129afdce9a7eac52638339a24a",
+    "url": "https://piston-data.mojang.com/v1/objects/740a125b83dd3447feaa3c5e891ead7fbb21ae28/client.jar"
+  },
+  "1.21.6.mappings": {
+    "sha256": "2ff82b34ce5f849aaafdff51e23b9448c4263881238b780a441fe1061a6fc261",
+    "url": "https://piston-data.mojang.com/v1/objects/848855615bc81e3db1c85e69b6afb150807a1261/client.txt"
+  },
+  "1.21.7.inter.jar": {
+    "sha256": "7b7ba4c8f8fc315be0c0f949a3d373130debc9782f817ff978fe005078ca4156",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.7/intermediary-1.21.7-v2.jar"
+  },
+  "1.21.7.jar": {
+    "sha256": "6d0aa64c6a0aee3270253317f51e9e816f94cd3b16b44f5d605615c39fc62fb9",
+    "url": "https://piston-data.mojang.com/v1/objects/a2db1ea98c37b2d00c83f6867fb8bb581a593e07/client.jar"
+  },
+  "1.21.7.mappings": {
+    "sha256": "328f2c5849c7c5fc4f2b1eae4f74a7cfe6bb337c7938242ac5c4f9eac89b1e50",
+    "url": "https://piston-data.mojang.com/v1/objects/8d83af626cae1865deaf55fbf96934be4886fd45/client.txt"
+  },
+  "1.21.8.inter.jar": {
+    "sha256": "28c5e58cc82093327498edc7c62561b22421c8e80f51f3f90edb156b9b60262d",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21.8/intermediary-1.21.8-v2.jar"
+  },
+  "1.21.8.jar": {
+    "sha256": "ea74e9c5e92d01f95f3d39196ddb734e19a077a58b4c433c34109487d600276f",
+    "url": "https://piston-data.mojang.com/v1/objects/a19d9badbea944a4369fd0059e53bf7286597576/client.jar"
+  },
+  "1.21.8.mappings": {
+    "sha256": "dce035fedcc047ce0306c69892176b5eb9036bcc2845c87198163f12bb1d67ca",
+    "url": "https://piston-data.mojang.com/v1/objects/bdeb624c3aefba11d9d40f34bc96176350b549b6/client.txt"
+  },
+  "1.21.inter.jar": {
+    "sha256": "5567849f76f552ec3dac68bbb1da92d345e588bc28416cc176bfb9dda1bfd1ec",
+    "url": "https://maven.fabricmc.net/net/fabricmc/intermediary/1.21/intermediary-1.21-v2.jar"
+  },
+  "1.21.jar": {
+    "sha256": "4b56bc9b44de7e88f9fbb52e716c18240da34469fcbafa5ed2e75b04d60617e8",
+    "url": "https://piston-data.mojang.com/v1/objects/0e9a07b9bb3390602f977073aa12884a4ce12431/client.jar"
+  },
+  "1.21.mappings": {
+    "sha256": "127485d79248d4ae2955a7d061c3626d38853ecb054c4d008707732264b0aac1",
+    "url": "https://piston-data.mojang.com/v1/objects/0530a206839eb1e9b35ec86acbbe394b07a2d9fb/client.txt"
+  },
+  "26.1.1.jar": {
+    "sha256": "8c109be6177f40d10d0afd820b06542f9609597874242b96e16c5b0dc9e1fef3",
+    "url": "https://piston-data.mojang.com/v1/objects/377031a9e733ba8ab4d355959a8f6fb8eb707556/client.jar"
+  },
+  "26.1.2.jar": {
+    "sha256": "b1b3158572666445eff01e82fad8c7de2e4953db6d354f311730d77a8359d0b0",
+    "url": "https://piston-data.mojang.com/v1/objects/4e618f09a0c649dde3fdf829df443ce0b8831e65/client.jar"
+  },
+  "26.1.jar": {
+    "sha256": "bc6194c61566b587f196090d730698f2191170f7580adb143e4ff839939d3840",
+    "url": "https://piston-data.mojang.com/v1/objects/191771837687b766537a8c4607cb6fad79c533a1/client.jar"
+  },
+  "26.2.jar": {
+    "sha256": "40896ee9f1e2bec3c934daac7e93d41e9e3d9c2f8ae0ca366d52ffbfd1afa290",
+    "url": "https://piston-data.mojang.com/v1/objects/2dc72797acbc1b63fc16a11c4ac393605f453754/client.jar"
+  },
+  "26.3.jar": {
+    "sha256": "4508d006323f24fa02876310c192d739af56516eb259000ac50f0909a68c9a2d",
+    "url": "https://piston-data.mojang.com/v1/objects/e877b6a07acd633fb3bb475002175cec036e7b87/client.jar"
+  },
+  "26.4.jar": {
+    "sha256": "14299f656b8cd21c26192296a43617c345479f7223e7e58b5383c90e3c459bb3",
+    "url": "https://piston-data.mojang.com/v1/objects/4c2bf9e253762186ec9d85a4583ace96caa2a82e/client.jar"
+  },
+  "fabric-1.21.1.jar": {
+    "sha256": "79ac44b40780acbd884b34c50be1e39af682847e5f5cb3b1fddeeaa768dce800",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.17+1.21.1/fabric-api-0.116.17+1.21.1.jar"
+  },
+  "fabric-1.21.11.jar": {
+    "sha256": "6a577f83bd8b33c9404127d16531acc9c4195f47de0395957c9d4cd09d7b98c6",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.141.1+1.21.11/fabric-api-0.141.1+1.21.11.jar"
+  },
+  "fabric-1.21.2.jar": {
+    "sha256": "d306e1cf9348bc13292bbdcec19a417a50d6dc538121eec02d10704e6b9e2ee8",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.106.1+1.21.2/fabric-api-0.106.1+1.21.2.jar"
+  },
+  "fabric-1.21.3.jar": {
+    "sha256": "357a4fe24c7a7248320d2099b8567b65fd2f4271a3faf9c7f369dd2c18ab4157",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.114.1+1.21.3/fabric-api-0.114.1+1.21.3.jar"
+  },
+  "fabric-1.21.4.jar": {
+    "sha256": "d183bacb845167f09264c2f90322b7ecffe8826debda6f60e597889264bef4af",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.119.4+1.21.4/fabric-api-0.119.4+1.21.4.jar"
+  },
+  "fabric-1.21.5.jar": {
+    "sha256": "a82fd00827206e911936ed1e0ceaec6eb55d061ca5d3c5d63c7f0031426d29ae",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.128.2+1.21.5/fabric-api-0.128.2+1.21.5.jar"
+  },
+  "fabric-1.21.6.jar": {
+    "sha256": "6e1d4547d7debd18da80532e561f02f167545219516af5b63c8a803a8f09822f",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.128.2+1.21.6/fabric-api-0.128.2+1.21.6.jar"
+  },
+  "fabric-1.21.7.jar": {
+    "sha256": "db5f16fe1aa577f46d363bf8d7a97054249f0962d82d0ef18d19ca4d5e162768",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.129.0+1.21.7/fabric-api-0.129.0+1.21.7.jar"
+  },
+  "fabric-1.21.8.jar": {
+    "sha256": "24c2c9c7fa1f969982ddf142a5f17b356b88a5eb1cb1ece9c287a588f3451233",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.136.1+1.21.8/fabric-api-0.136.1+1.21.8.jar"
+  },
+  "fabric-1.21.jar": {
+    "sha256": "7ec0e5a11e77957fe1ed0328487921a8211bb7eace14298cd74635bec61a3f26",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.102.0+1.21/fabric-api-0.102.0+1.21.jar"
+  },
+  "fabric-26.1.1.jar": {
+    "sha256": "e4f2cb1d89efb61896eb407c3c02a46d4931e5aad64350e2d8ba2981e3f95a79",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.145.4+26.1.1/fabric-api-0.145.4+26.1.1.jar"
+  },
+  "fabric-26.1.2.jar": {
+    "sha256": "99c5b8fdb6128dd3f2fff25b5357f465226c3c08d0ce4b9d01b37b921c7126ab",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.148.2+26.1.2/fabric-api-0.148.2+26.1.2.jar"
+  },
+  "fabric-26.1.jar": {
+    "sha256": "5c9fe87a701da267675bf1115357e093934750a4eda0635c97322f493da19548",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.144.0+26.1/fabric-api-0.144.0+26.1.jar"
+  },
+  "fabric-26.2.jar": {
+    "sha256": "d6518c770024cbe8a556248f16fcdbb91c6a62f50227a6c3bae8190511e2c1b8",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.155.2+26.2/fabric-api-0.155.2+26.2.jar"
+  },
+  "fabric-26.3.jar": {
+    "sha256": "5096e9774d629850338fc1c73b5571b527171374b11ac231691fb93731ee0ae6",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.160.5+26.3/fabric-api-0.160.5+26.3.jar"
+  },
+  "fabric-26.4.jar": {
+    "sha256": "ead38b1936a284ca358090ed51bfb477d33f66314e7f717b6794e556a3c08f14",
+    "url": "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.169.2+26.4/fabric-api-0.169.2+26.4.jar"
+  },
+  "forge-1.20.1.jar": {
+    "sha256": "620a5dbbadf4f9bab61f541655ba87f6d66733c7534cd7cd302130dcf2d4239a",
+    "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.22/forge-1.20.1-47.4.22-universal.jar"
+  },
+  "forge-1.20.jar": {
+    "sha256": "da99ff38748cb40c5b044c45e43a3b16d097ee6d6a483b6b2c4bd1003461aaf7",
+    "url": "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20-46.0.14/forge-1.20-46.0.14-universal.jar"
+  },
+  "neoforge-1.21.1.jar": {
+    "sha256": "90a56f70425711b4e1a4b94ff0c2904ae9f6d74ca6478b3b2152ac794a07b8e5",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.248/neoforge-21.1.248-universal.jar"
+  },
+  "neoforge-1.21.2.jar": {
+    "sha256": "4616a73a23d27c02324117576875e5b8c22d2758865aa80842b77b1353d70c52",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.2.1-beta/neoforge-21.2.1-beta-universal.jar"
+  },
+  "neoforge-1.21.3.jar": {
+    "sha256": "a101bd8c87143cd5d716a3dd1f9ff76e4f5f0146a29b11a86e230e07c56bfd7c",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.3.100/neoforge-21.3.100-universal.jar"
+  },
+  "neoforge-1.21.4.jar": {
+    "sha256": "1d847bed89977be0e538f10e057330b95d6b35c2d16129fc2600cf5999353ae4",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.4.161/neoforge-21.4.161-universal.jar"
+  },
+  "neoforge-1.21.5.jar": {
+    "sha256": "be5409e8414d901e795f1043dda98f3a1da90be3a40c7aaee39fd56c9c98fe31",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.5.101/neoforge-21.5.101-universal.jar"
+  },
+  "neoforge-1.21.6.jar": {
+    "sha256": "250dfe6b489b32c388427bb37a9883d06d679d26e71986055bbd0a5d26047b63",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.6.20-beta/neoforge-21.6.20-beta-universal.jar"
+  },
+  "neoforge-1.21.7.jar": {
+    "sha256": "44935718e180f5ef2dfcc79a8628a9b506cdd1b99e9fbab96cf0ce641609df65",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.7.25-beta/neoforge-21.7.25-beta-universal.jar"
+  },
+  "neoforge-1.21.8.jar": {
+    "sha256": "bcc78bf37a8cd527599c6cdb651a3853ed55e6e614d6fee5a23e67f7550e7c6f",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.8.54/neoforge-21.8.54-universal.jar"
+  },
+  "neoforge-1.21.jar": {
+    "sha256": "9c68c9c2c8bb8314fde3f1a3cf890ff4ab74b804561ae6998a4b9308397725a5",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.0.167/neoforge-21.0.167-universal.jar"
+  },
+  "neoforge-26.1.1.jar": {
+    "sha256": "27b547078f4cd15fac189bb048931d435f37fd7563126a3fcbe910ad308e4c73",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/26.1.1.15-beta/neoforge-26.1.1.15-beta-universal.jar"
+  },
+  "neoforge-26.1.2.jar": {
+    "sha256": "2842ea4e015f6c0e92ae3a1eabea2cfb77eff6d8625845d760bbc22116d7e6fc",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/26.1.2.87/neoforge-26.1.2.87-universal.jar"
+  },
+  "neoforge-26.1.jar": {
+    "sha256": "cd57bc3ce419023996b0ead6869a6f681810fde802d17efbcb26b9b689362ae6",
+    "url": "https://maven.neoforged.net/releases/net/neoforged/neoforge/26.1.0.19-beta/neoforge-26.1.0.19-beta-universal.jar"
+  }
+}

@@ -1,0 +1,38 @@
+name: Verify MineBackup release jar
+description: Build and test one target, then check the shipped bytes against every supported runtime.
+inputs:
+  target:
+    description: Release matrix id
+    required: true
+  java:
+    description: JDK major
+    required: true
+  project:
+    description: Gradle project directory
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: ${{ inputs.java }}
+    - uses: gradle/actions/setup-gradle@v6
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+    - uses: actions/cache@v5
+      with:
+        path: build/compat-cache
+        key: compat-${{ inputs.target }}-${{ hashFiles('scripts/compat/dependencies.json') }}
+    - name: Clean build and shared contracts
+      shell: bash
+      working-directory: ${{ inputs.project }}
+      run: |
+        chmod +x gradlew
+        ./gradlew clean build --no-daemon
+    - name: Verify production jar and stage the same file
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: python3 scripts/verify_release.py --target "$TARGET" --output release-assets
